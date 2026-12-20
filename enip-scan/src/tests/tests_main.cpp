@@ -8,6 +8,7 @@
 //                                               a whole refresh without the window, CSV saved
 //   enip-scan-tests.exe --find <range>          ListIdentity over a range, print who answers
 #include "cip.hpp"
+#include "device_sort.hpp"
 #include "enip.hpp"
 #include "log.hpp"
 #include "probe.hpp"
@@ -40,6 +41,8 @@ static void test_list_identity();
 static void test_ranges();
 static void test_status_text();
 static void test_csv();
+static void test_device_sort();
+static void fill_sort_device(DeviceReport& report, int rank);
 static int run_read(int count, char** arguments);
 static int run_live(const char* devices_path, const char* out_folder);
 static int run_find(const char* range);
@@ -78,6 +81,7 @@ int main(int count, char** arguments)
         test_ranges();
         test_status_text();
         test_csv();
+        test_device_sort();
         log_output(failures == 0 ? "all checks passed" : "%d checks failed", failures);
         result = failures == 0 ? 0 : 1;
     }
@@ -317,6 +321,102 @@ static void test_csv()
     check(probe_has_problem(reports[0]), "a port with errors is a problem");
     std::string ports = report_ports_csv(reports);
     check(ports.find(",7,") != std::string::npos, "FCS count in ports.csv");
+}
+
+// Every Devices column, both ways. A < B < C in every column, chosen so a text sort of the
+// numbers would get them wrong (10.0.0.9 before 10.0.0.10, 5 before 10 before 200). D has no
+// value anywhere except Result (Not read, the smallest) and IP (10.0.0.1, the smallest).
+static void test_device_sort()
+{
+    std::vector<DeviceReport> devices(4);
+    for (int rank = 0; rank < 3; rank++)
+    {
+        fill_sort_device(devices[rank], rank);
+    }
+    devices[3].name = "";
+    devices[3].ip = "10.0.0.1";
+    devices[3].result = ProbeResult::NOT_READ;
+
+    const char letters[] = { 'A', 'B', 'C', 'D' };
+    for (int column = 0; column < DEVICE_COLUMN_COUNT; column++)
+    {
+        bool d_has_value = column == COLUMN_IP || column == COLUMN_RESULT;
+        const char* ascending = d_has_value ? "DABC" : "ABCD";
+        const char* descending = "CBAD"; // D: largest-last when it has a value, missing-last else
+
+        for (int pass = 0; pass < 2; pass++)
+        {
+            std::vector<const DeviceReport*> rows = { &devices[2], &devices[0], &devices[3],
+                                                      &devices[1] };
+            device_sort_rows(rows, column, pass == 1);
+            std::string order;
+            for (const DeviceReport* row : rows)
+            {
+                order += letters[row - devices.data()];
+            }
+            const char* expected = pass == 1 ? descending : ascending;
+            if (order != expected)
+            {
+                failures++;
+                log_error("FAILED: sort column %d %s: got %s, expected %s", column,
+                          pass == 1 ? "descending" : "ascending", order.c_str(), expected);
+            }
+        }
+    }
+
+    std::vector<const DeviceReport*> rows = { &devices[2], &devices[0] };
+    device_sort_rows(rows, -1, false);
+    check(rows[0] == &devices[2], "no sort column keeps the list order");
+}
+
+// Rank 0, 1 or 2: the smallest, middle or largest value in every column.
+static void fill_sort_device(DeviceReport& report, int rank)
+{
+    const char* names[] = { "alpha", "Bravo", "charlie" };
+    const char* ips[] = { "10.0.0.9", "10.0.0.10", "10.0.1.2" };
+    const ProbeResult results[] = { ProbeResult::OK, ProbeResult::PARTIAL,
+                                    ProbeResult::NO_ANSWER };
+    const char* products[] = { "1734-AENTR/C", "ACS880", "guardLogix 5580" };
+    const uint8_t majors[] = { 2, 6, 38 };
+    const uint16_t statuses[] = { 0x0065, 0x0025, 0x0400 }; // fine, faulted, faulted (major)
+    const uint32_t counters[] = { 5, 10, 200 };
+    const uint32_t fcs[] = { 0, 9, 100 };
+    const int bad_modules[] = { 0, 1, 2 };
+    const uint32_t serials[] = { 0x10, 0x20, 0xF0000000 };
+    const char* errors[] = { "a: no reply", "B: refused", "c: closed" };
+
+    report.name = names[rank];
+    report.ip = ips[rank];
+    report.result = results[rank];
+    report.error = errors[rank];
+    report.identity.valid = true;
+    report.identity.product_name = products[rank];
+    report.identity.revision_major = majors[rank];
+    report.identity.revision_minor = 1;
+    report.identity.status = statuses[rank];
+    report.identity.serial = serials[rank];
+    report.dlr.topology = { true, (uint32_t)rank };
+    report.dlr.network_status = { true, (uint32_t)rank };
+    report.dlr.has_supervisor = true;
+    report.dlr.supervisor_ip = 0x0A000001u + (uint32_t)rank;
+    for (ReadValue& counter : report.connections)
+    {
+        counter = { true, counters[rank] };
+    }
+
+    EthernetPort port;
+    port.has_media_counters = true;
+    port.media_counters[(int)MediaCounter::FCS_ERRORS] = fcs[rank];
+    report.ports.push_back(port);
+
+    ModuleSlot good;
+    good.identity.valid = true;
+    good.identity.status = 0x0065;
+    report.modules.push_back(good);
+    for (int i = 0; i < bad_modules[rank]; i++)
+    {
+        report.modules.push_back(ModuleSlot()); // didn't answer
+    }
 }
 
 static int run_read(int count, char** arguments)

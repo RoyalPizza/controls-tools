@@ -1,14 +1,13 @@
 #include "gui/tables.hpp"
 
+#include "device_sort.hpp"
 #include "enip.hpp"
 #include "gui/theme.hpp"
 
 #include "imgui.h"
 
-#include <algorithm>
 #include <cctype>
 #include <cstdio>
-#include <cstring>
 #include <string>
 
 constexpr ImGuiTableFlags TABLE_FLAGS =
@@ -68,38 +67,9 @@ constexpr const char* CONNECTION_COUNTER_TITLES[CONNECTION_COUNTER_COUNT] = {
     "Closes",     "Close fmt",  "Close other",  "Conn timeouts",
 };
 
-// Devices-table columns, in order. The counters fill the run starting at COLUMN_COUNTERS.
-enum DeviceColumn
-{
-    COLUMN_NAME,
-    COLUMN_IP,
-    COLUMN_RESULT,
-    COLUMN_PRODUCT,
-    COLUMN_REVISION,
-    COLUMN_STATUS,
-    COLUMN_RING,
-    COLUMN_RING_STATUS,
-    COLUMN_SUPERVISOR,
-    COLUMN_COUNTERS,
-    COLUMN_PORT_ERRORS = COLUMN_COUNTERS + CONNECTION_COUNTER_COUNT,
-    COLUMN_BAD_MODULES,
-    COLUMN_SERIAL,
-    COLUMN_FIRST_ERROR,
-    DEVICE_COLUMN_COUNT,
-};
-
 // Click a header to sort, again to reverse, a third time for devices.ini order.
 constexpr ImGuiTableFlags DEVICE_SORT_FLAGS =
     ImGuiTableFlags_Sortable | ImGuiTableFlags_SortTristate;
-
-// One column's value for sorting: a number or text. Missing values sort last either way.
-struct SortKey
-{
-    bool valid = false;
-    bool is_text = false;
-    double number = 0.0;
-    std::string text;
-};
 
 // The devices table's sort, kept here because the table gets a new ID after each refresh (so
 // its columns fit the new data) and ImGui's own sort state would reset with it.
@@ -107,12 +77,6 @@ static int device_sort_column = -1;
 static bool device_sort_descending = false;
 
 static void setup_device_column(const char* title, int& column);
-static SortKey device_sort_key(const DeviceReport& report, int column);
-static bool device_less(const DeviceReport* a, const DeviceReport* b);
-static uint64_t device_port_errors(const DeviceReport& report);
-static int device_bad_modules(const DeviceReport& report);
-static SortKey number_key(bool valid, double number);
-static SortKey text_key(const std::string& text);
 static void setup_frozen();
 static void name_cells(const DeviceReport& report, bool problem);
 static void text_cell(const char* text, ImU32 color);
@@ -168,10 +132,7 @@ void tables_draw_devices(const std::vector<const DeviceReport*>& reports,
         }
         rows.push_back(report);
     }
-    if (device_sort_column >= 0)
-    {
-        std::stable_sort(rows.begin(), rows.end(), device_less);
-    }
+    device_sort_rows(rows, device_sort_column, device_sort_descending);
 
     for (const DeviceReport* report : rows)
     {
@@ -405,121 +366,6 @@ static void setup_device_column(const char* title, int& column)
     }
     ImGui::TableSetupColumn(title, flags);
     column++;
-}
-
-static SortKey device_sort_key(const DeviceReport& report, int column)
-{
-    const Identity& identity = report.identity;
-    const DlrState& dlr = report.dlr;
-    if (column >= COLUMN_COUNTERS && column < COLUMN_PORT_ERRORS)
-    {
-        const ReadValue& counter = report.connections[column - COLUMN_COUNTERS];
-        return number_key(counter.valid, (double)counter.value);
-    }
-
-    uint32_t ip = 0;
-    switch ((DeviceColumn)column)
-    {
-        case COLUMN_NAME:
-            return text_key(report.name);
-        case COLUMN_IP:
-            return number_key(enip_parse_ip(report.ip, ip), (double)ip);
-        case COLUMN_RESULT:
-            return number_key(true, (double)report.result);
-        case COLUMN_PRODUCT:
-            return identity.valid ? text_key(identity.product_name) : SortKey();
-        case COLUMN_REVISION:
-            return number_key(identity.valid,
-                              identity.revision_major * 1000.0 + identity.revision_minor);
-        case COLUMN_STATUS:
-            // Faulted first when descending: fault bits are the high bits of the status word.
-            return number_key(identity.valid,
-                              (probe_identity_faulted(identity.status) ? 65536.0 : 0.0) +
-                                  identity.status);
-        case COLUMN_RING:
-            return number_key(dlr.topology.valid, (double)dlr.topology.value);
-        case COLUMN_RING_STATUS:
-            return number_key(dlr.network_status.valid, (double)dlr.network_status.value);
-        case COLUMN_SUPERVISOR:
-            return number_key(dlr.has_supervisor, (double)dlr.supervisor_ip);
-        case COLUMN_PORT_ERRORS:
-            return number_key(!report.ports.empty(), (double)device_port_errors(report));
-        case COLUMN_BAD_MODULES:
-            return number_key(!report.modules.empty(), (double)device_bad_modules(report));
-        case COLUMN_SERIAL:
-            return number_key(identity.valid, (double)identity.serial);
-        case COLUMN_FIRST_ERROR:
-            return report.error.empty() ? SortKey() : text_key(report.error);
-        case COLUMN_COUNTERS:
-        case DEVICE_COLUMN_COUNT:
-            break;
-    }
-    return SortKey();
-}
-
-static bool device_less(const DeviceReport* a, const DeviceReport* b)
-{
-    SortKey key_a = device_sort_key(*a, device_sort_column);
-    SortKey key_b = device_sort_key(*b, device_sort_column);
-    if (key_a.valid != key_b.valid)
-    {
-        return key_a.valid; // missing values last, whichever way the column sorts
-    }
-    if (!key_a.valid)
-    {
-        return false;
-    }
-
-    int order = 0;
-    if (key_a.is_text)
-    {
-        order = _stricmp(key_a.text.c_str(), key_b.text.c_str());
-    }
-    else
-    {
-        order = key_a.number < key_b.number ? -1 : (key_a.number > key_b.number ? 1 : 0);
-    }
-    return device_sort_descending ? order > 0 : order < 0;
-}
-
-static uint64_t device_port_errors(const DeviceReport& report)
-{
-    uint64_t total = 0;
-    for (const EthernetPort& port : report.ports)
-    {
-        total += probe_port_error_total(port);
-    }
-    return total;
-}
-
-static int device_bad_modules(const DeviceReport& report)
-{
-    int count = 0;
-    for (const ModuleSlot& module : report.modules)
-    {
-        if (!module.identity.valid || probe_identity_faulted(module.identity.status))
-        {
-            count++;
-        }
-    }
-    return count;
-}
-
-static SortKey number_key(bool valid, double number)
-{
-    SortKey key;
-    key.valid = valid;
-    key.number = number;
-    return key;
-}
-
-static SortKey text_key(const std::string& text)
-{
-    SortKey key;
-    key.valid = !text.empty();
-    key.is_text = true;
-    key.text = text;
-    return key;
 }
 
 static void setup_frozen()
