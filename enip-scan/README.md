@@ -29,7 +29,7 @@ changes configuration.
    adapters and 843ES safety encoders only: right-click a row and pick **Reset Port
    Counters**, or use **Reset All Port Counters...** (it asks first). These are statistics:
    no setting or configuration changes and I/O keeps running. The device is read again
-   straight after, and the
+   straight after; the status bar names any device that refused, and the
    counts from just before go to `enip-scan.log`. The connection counters (Open Requests, Open
    Rejects, Connection Timeouts) can't be reset this way; they reset when the adapter restarts.
 8. The CSV files are in `snapshots\<date_time>\` next to the exe (**Open CSV folder**). Every refresh

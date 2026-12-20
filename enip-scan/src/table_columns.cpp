@@ -121,10 +121,6 @@ constexpr ColumnText DEVICE_TAIL_TEXT[] = {
       "The first thing that went wrong reading this device, with the CIP status code: for "
       "example no reply in time, or a request the device refused. Blank when everything was "
       "read." },
-    { "Port Counter Reset",
-      "Only after a port counter reset: Cleared and the number of ports when this refresh set "
-      "the adapter's port counters to zero, or why the reset didn't happen. Blank when no reset "
-      "was asked for." },
 };
 
 constexpr ColumnText PORT_TEXT[] = {
@@ -385,11 +381,6 @@ constexpr Troubleshooting DEVICE_TAIL_TROUBLE[] = {
       "device doesn't have that object, which is harmless.",
       "enip-scan.log has every request and reply. Refresh again: a one-off timeout clears, a "
       "repeated one doesn't." },
-    { "Blank, or Cleared and the number of ports after a reset.",
-      "Not reset: no reply from the device. Refused: the device doesn't allow its counters to "
-      "be reset over CIP.",
-      "Refused devices may still allow it from their web page. Nothing on the device changed "
-      "either way." },
 };
 
 // Ports columns before the counters, in PortColumn order.
@@ -830,8 +821,6 @@ static SortKey device_key(const DeviceReport& report, int column)
             return number_key(identity.valid, (double)identity.serial);
         case COLUMN_FIRST_ERROR:
             return text_key(report.error);
-        case COLUMN_COUNTER_RESET:
-            return text_key(report.counter_reset);
         case COLUMN_COUNTERS:
         case DEVICE_COLUMN_COUNT:
             break;

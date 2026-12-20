@@ -152,9 +152,6 @@ void tables_draw_devices(const std::vector<const DeviceReport*>& reports,
         }
         ImGui::TableNextColumn();
         text_cell(report->error.c_str(), colors.warning);
-        ImGui::TableNextColumn();
-        bool cleared = report->counter_reset.rfind("Cleared", 0) == 0;
-        text_cell(report->counter_reset.c_str(), cleared ? colors.ok : colors.fault);
     }
     ImGui::EndTable();
 }

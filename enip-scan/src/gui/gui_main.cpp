@@ -776,13 +776,21 @@ static void on_scan_progress()
     int problems = 0;
     int resets_asked = 0;
     int resets_done = 0;
+    std::string not_reset; // "10.1.1.5 (Refused: 0x08 ...), ..." for the status bar
     for (size_t i = 0; i < gui.results.size(); i++)
     {
         const DeviceReport& report = gui.results[i];
         answered += report.result != ProbeResult::NO_ANSWER ? 1 : 0;
         problems += probe_has_problem(report) ? 1 : 0;
-        resets_asked += gui.scan.devices[i].reset_counters ? 1 : 0;
-        resets_done += report.counter_reset.rfind("Cleared", 0) == 0 ? 1 : 0;
+        bool asked = gui.scan.devices[i].reset_counters;
+        bool cleared = report.counter_reset.rfind("Cleared", 0) == 0;
+        resets_asked += asked ? 1 : 0;
+        resets_done += cleared ? 1 : 0;
+        if (asked && !cleared)
+        {
+            not_reset += (not_reset.empty() ? "" : ", ") + report.ip + " (" +
+                         report.counter_reset + ")";
+        }
     }
     char text[320];
     snprintf(text, sizeof(text), "Refreshed %s: %d devices, %d answered, %d with problems, %.1f s.",
@@ -791,11 +799,15 @@ static void on_scan_progress()
     gui.status = text;
     if (resets_asked > 0)
     {
-        snprintf(text, sizeof(text), " Port counters reset on %d of %d adapters.", resets_done,
+        snprintf(text, sizeof(text), " Port counters reset on %d of %d devices.", resets_done,
                  resets_asked);
         gui.status += text;
+        if (!not_reset.empty())
+        {
+            gui.status += " Not reset: " + not_reset + ".";
+        }
     }
-    gui.status_is_error = !saved;
+    gui.status_is_error = !saved || !not_reset.empty();
     if (saved)
     {
         gui.saved_folder = folder;

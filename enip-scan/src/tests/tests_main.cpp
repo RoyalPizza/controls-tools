@@ -499,7 +499,7 @@ static void test_column_text()
     const int device_problem_columns[] = { COLUMN_RESULT, COLUMN_STATUS, COLUMN_RING,
                                            COLUMN_RING_STATUS, COLUMN_SUPERVISOR,
                                            COLUMN_PORT_ERRORS, COLUMN_BAD_MODULES,
-                                           COLUMN_FIRST_ERROR, COLUMN_COUNTER_RESET };
+                                           COLUMN_FIRST_ERROR };
     for (int column : device_problem_columns)
     {
         const Troubleshooting* trouble = table_device_column_troubleshooting(column);

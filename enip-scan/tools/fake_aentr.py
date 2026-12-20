@@ -18,7 +18,7 @@ The fakes:
     127.0.0.6  a drive: one port, no DLR object, no Connection Manager counters, no backplane
     127.0.0.7  an 843ES safety encoder in the ring, FCS errors on port 2
     127.0.0.8  a healthy AENTR that ignores the first session it is asked for (a slow first
-               contact), and answers from the second on
+               contact), and answers from the second on; it refuses port counter resets
 
 Get_And_Clear (0x4C) on the Ethernet Link counters returns them and sets them to zero, as an
 adapter's would.
@@ -176,7 +176,7 @@ def make_devices():
         "cpu": None,
         "slots": None,
     }
-    slow_first = dict(healthy, ip="127.0.0.8", ignore_sessions=1,
+    slow_first = dict(healthy, ip="127.0.0.8", ignore_sessions=1, refuse_clear=True,
                       identity=identity_bytes(1, 12, 196, 7, 14, 0x0065, 0xC0FFEE08,
                                               "1734-AENTR/C Ethernet Adapter"))
     return [healthy, bad_card, bad_cable, drive, encoder, slow_first]
@@ -297,6 +297,8 @@ def answer(device, request):
             return reply(service, SUCCESS, device["identity"])
         return reply(service, SERVICE_NOT_SUPPORTED)
 
+    if service == GET_AND_CLEAR and device.get("refuse_clear"):
+        return reply(service, SERVICE_NOT_SUPPORTED)
     if service == GET_AND_CLEAR and path["class"] == 0xF6 and path["attribute"] in (4, 5):
         value = attribute_value(device, 0xF6, path["instance"], path["attribute"])
         if isinstance(value, int):
