@@ -151,6 +151,13 @@ struct ProbeSettings
 void probe_device(const std::string& name, const std::string& ip, const ProbeSettings& settings,
                   DeviceReport& report);
 
+// Opens a session to ip, trying a second time if the first try gets no answer (the first
+// contact with an address can be slow). Returns false (reason in session.error) if neither
+// worked.
+struct EnipSession;
+bool probe_open_session(EnipSession& session, const std::string& ip,
+                        const ProbeSettings& settings);
+
 // Zeroes the interface and media counters of every Ethernet port (CIP Get_And_Clear, the one
 // thing this program changes on a device: statistics only, no setting or configuration). The counts from just before are logged. Returns
 // true if every port's counters were cleared; result says what happened either way.

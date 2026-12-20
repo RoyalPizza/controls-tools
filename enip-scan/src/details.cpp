@@ -104,7 +104,7 @@ void details_read(const DeviceReport& report, const ProbeSettings& settings,
         return;
     }
     EnipSession session;
-    if (!enip_open(session, report.ip, settings.timeout_ms, settings.trace))
+    if (!probe_open_session(session, report.ip, settings))
     {
         details.error = session.error;
         details.read_ms = (int)(GetTickCount64() - started);

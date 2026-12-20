@@ -1249,20 +1249,12 @@ static void draw_toolbar()
         gui.filter.text = gui.filter_text;
     }
 
-    if (gui.scan.running)
-    {
-        int done = (int)InterlockedCompareExchange(&gui.scan.done, 0, 0);
-        int total = (int)gui.scan.devices.size();
-        char text[64];
-        snprintf(text, sizeof(text), "%d of %d devices read", done, total);
-        ImGui::SameLine(0.0f, 24.0f * gui.dpi_scale);
-        ImGui::ProgressBar(total > 0 ? (float)done / (float)total : 0.0f,
-                           ImVec2(200.0f * gui.dpi_scale, 0.0f), text);
-    }
 }
 
 static void draw_page_tabs()
 {
+    float row_top = ImGui::GetCursorScreenPos().y;
+    float tabs_end = ImGui::GetCursorScreenPos().x;
     if (!ImGui::BeginTabBar("pages"))
     {
         return;
@@ -1274,7 +1266,9 @@ static void draw_page_tabs()
     {
         ImGuiTabItemFlags flags =
             gui.select_page && requested == pages[i] ? ImGuiTabItemFlags_SetSelected : 0;
-        if (ImGui::BeginTabItem(names[i], nullptr, flags))
+        bool open = ImGui::BeginTabItem(names[i], nullptr, flags);
+        tabs_end = ImGui::GetItemRectMax().x;
+        if (open)
         {
             gui.page = pages[i];
             ImGui::EndTabItem();
@@ -1282,6 +1276,20 @@ static void draw_page_tabs()
     }
     gui.select_page = false;
     ImGui::EndTabBar();
+
+    // While a refresh runs, its progress sits in the tab row, after the tabs.
+    if (gui.scan.running)
+    {
+        int done = (int)InterlockedCompareExchange(&gui.scan.done, 0, 0);
+        int total = (int)gui.scan.devices.size();
+        char text[64];
+        snprintf(text, sizeof(text), "Reading: %d of %d devices", done, total);
+        ImVec2 after_tabs = ImGui::GetCursorScreenPos();
+        ImGui::SetCursorScreenPos(ImVec2(tabs_end + 16.0f * gui.dpi_scale, row_top));
+        ImGui::ProgressBar(total > 0 ? (float)done / (float)total : 0.0f,
+                           ImVec2(280.0f * gui.dpi_scale, ImGui::GetFrameHeight()), text);
+        ImGui::SetCursorScreenPos(after_tabs);
+    }
 }
 
 static void draw_page()

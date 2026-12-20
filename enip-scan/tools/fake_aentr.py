@@ -17,6 +17,8 @@ The fakes:
     127.0.0.5  nothing listens (a device that doesn't answer)
     127.0.0.6  a drive: one port, no DLR object, no Connection Manager counters, no backplane
     127.0.0.7  an 843ES safety encoder in the ring, FCS errors on port 2
+    127.0.0.8  a healthy AENTR that ignores the first session it is asked for (a slow first
+               contact), and answers from the second on
 
 Get_And_Clear (0x4C) on the Ethernet Link counters returns them and sets them to zero, as an
 adapter's would.
@@ -174,7 +176,10 @@ def make_devices():
         "cpu": None,
         "slots": None,
     }
-    return [healthy, bad_card, bad_cable, drive, encoder]
+    slow_first = dict(healthy, ip="127.0.0.8", ignore_sessions=1,
+                      identity=identity_bytes(1, 12, 196, 7, 14, 0x0065, 0xC0FFEE08,
+                                              "1734-AENTR/C Ethernet Adapter"))
+    return [healthy, bad_card, bad_cable, drive, encoder, slow_first]
 
 
 def reply(service, status, data=b"", extended=()):
@@ -335,6 +340,9 @@ def serve_client(device, connection, session_number):
             payload = receive_exact(connection, length) if length else b""
             if payload is None:
                 return
+            if command == REGISTER_SESSION and device.get("ignore_sessions", 0) > 0:
+                device["ignore_sessions"] -= 1
+                continue  # never answers this one; the client gives up and tries again
             if command == REGISTER_SESSION:
                 session = session_number
                 connection.sendall(encapsulation(command, session, context, payload))
@@ -395,6 +403,7 @@ def print_devices_ini():
         "127.0.0.5": ("FAKE_RACK_OFF", 0),
         "127.0.0.6": ("FAKE_DRIVE", 0),
         "127.0.0.7": ("FAKE_ENCODER", 0),
+        "127.0.0.8": ("FAKE_RACK_SLOW_FIRST", 14),
     }
     print("[settings]\ntimeout_ms = 800\nslot_timeout_ms = 500\nthreads = 4\n"
           "read_modules = yes\ntrace = no\nfind_range = 127.0.0.1-8")
@@ -411,7 +420,8 @@ def main():
     for device in make_devices():
         threading.Thread(target=serve_tcp, args=(device,), daemon=True).start()
         threading.Thread(target=serve_udp, args=(device,), daemon=True).start()
-    print("fake devices on 127.0.0.2, .3, .4, .6, .7 (port 44818); .5 is silent. Ctrl+C stops.",
+    print("fake devices on 127.0.0.2, .3, .4, .6, .7, .8 (port 44818); .5 is silent. "
+          "Ctrl+C stops.",
           flush=True)
     try:
         threading.Event().wait()

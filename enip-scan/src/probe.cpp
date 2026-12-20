@@ -45,6 +45,7 @@ constexpr ProductId COUNTER_RESET_PRODUCTS[] = {
     { VENDOR_ROCKWELL, 20 },  // 843ES Safety Encoder
 };
 constexpr int EMPTY_SLOTS_TO_STOP = 3;
+constexpr DWORD RETRY_WAIT_MS = 300; // before the second try at a device that didn't answer
 
 // Identity status word bits (docs/cip/protocol-ethernet-ip.md 13.1).
 constexpr uint16_t STATUS_OWNED = 0x0001;
@@ -138,12 +139,13 @@ void probe_device(const std::string& name, const std::string& ip, const ProbeSet
 
     Reader reader;
     reader.report = &report;
-    if (!enip_open(reader.session, ip, settings.timeout_ms, settings.trace))
+    if (!probe_open_session(reader.session, ip, settings))
     {
         report.result = ProbeResult::NO_ANSWER;
         report.error = reader.session.error;
         report.read_ms = (int)(GetTickCount64() - started);
-        log_warning("%s %s: %s", ip.c_str(), name.c_str(), report.error.c_str());
+        log_warning("%s %s: no answer after 2 tries: %s", ip.c_str(), name.c_str(),
+                    report.error.c_str());
         return;
     }
 
@@ -163,11 +165,30 @@ void probe_device(const std::string& name, const std::string& ip, const ProbeSet
              report.read_ms, report.requests, report.failed_requests);
 }
 
+bool probe_open_session(EnipSession& session, const std::string& ip,
+                        const ProbeSettings& settings)
+{
+    if (enip_open(session, ip, settings.timeout_ms, settings.trace))
+    {
+        return true;
+    }
+    // The first contact with an address can be slow (the PC has to find it on the network
+    // first, ARP), most of all when many devices are asked at once: one more try.
+    log_warning("%s: first try: %s; trying again", ip.c_str(), session.error.c_str());
+    Sleep(RETRY_WAIT_MS);
+    if (enip_open(session, ip, settings.timeout_ms, settings.trace))
+    {
+        log_info("%s: answered on the second try", ip.c_str());
+        return true;
+    }
+    return false;
+}
+
 bool probe_clear_port_counters(const std::string& ip, const ProbeSettings& settings,
                                std::string& result)
 {
     EnipSession session;
-    if (!enip_open(session, ip, settings.timeout_ms, settings.trace))
+    if (!probe_open_session(session, ip, settings))
     {
         result = "Not reset: " + session.error;
         log_warning("%s: port counter reset: %s", ip.c_str(), session.error.c_str());
