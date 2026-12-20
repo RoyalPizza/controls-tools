@@ -511,6 +511,7 @@ static bool read_command_line()
     bool ok = true;
     int delay_ms = DEFAULT_SCREENSHOT_DELAY_MS;
     int sort_column = -1;
+    bool sort_given = false;
     bool sort_descending = false;
     for (int i = 1; i < count && ok; i++)
     {
@@ -530,6 +531,7 @@ static bool read_command_line()
         else if (argument == "--sort" && has_next)
         {
             sort_column = atoi(next.c_str());
+            sort_given = true;
             i++;
         }
         else if (argument == "--test-click" && i + 4 < count)
@@ -587,7 +589,10 @@ static bool read_command_line()
     TableKind kind = gui.page == Page::PORTS     ? TableKind::PORTS
                      : gui.page == Page::MODULES ? TableKind::MODULES
                                                  : TableKind::DEVICES;
-    tables_set_sort(kind, sort_column, sort_descending);
+    if (sort_given)
+    {
+        tables_set_sort(kind, sort_column, sort_descending);
+    }
     gui.screenshot_at = GetTickCount64() + (ULONGLONG)delay_ms;
     return ok;
 }

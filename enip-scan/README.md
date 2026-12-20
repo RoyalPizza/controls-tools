@@ -13,9 +13,9 @@ changes configuration.
 3. **Find Devices...**: give a range (`10.1.1.1-254` or `10.1.1.0/24`), Search, **Add selected**.
    Or type `[device]` sections into `devices.ini` (**Edit devices.ini**). Add `name =` so the
    tables show your names.
-4. **Refresh** (or F5). A progress bar next to the tabs shows while it reads. A device that doesn't answer is tried a second time before it shows No answer. Red rows have something wrong. Click any
-   column header, in any table, to sort by it; click again to reverse, a third time for the
-   original order. Hover a header for what the column means; columns that can show a problem also have a
+4. **Refresh** (or F5). A progress bar next to the tabs shows while it reads. A device that doesn't answer is tried a second time before it shows No answer. Red rows have something wrong. Tables open
+   sorted by IP. Click any column header, in any table, to sort by it; click again to
+   reverse, a third time for the devices.ini order. Hover a header for what the column means; columns that can show a problem also have a
    Troubleshooting section: what is normal, likely causes, and how to tell them apart.
 5. Refresh again any time: the tables stay on screen (with your sort) and only the numbers
    change, so you can watch a counter.

@@ -34,8 +34,12 @@ struct TableSort
 };
 
 // Kept here, not only in ImGui, so it can be set from the command line (--sort) and restored
-// if a table is ever created again.
-static TableSort sorts[3];
+// if a table is ever created again. Every table starts sorted by IP, smallest first.
+static TableSort sorts[3] = {
+    { COLUMN_IP, false },
+    { PORT_COLUMN_IP, false },
+    { MODULE_COLUMN_IP, false },
+};
 
 // A row's right-click menu asked for a counter reset (taken by gui_main after the frame).
 static bool reset_requested = false;
