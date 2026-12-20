@@ -24,9 +24,16 @@ void tables_draw_ports(const std::vector<const DeviceReport*>& reports, const Ta
 void tables_draw_modules(const std::vector<const DeviceReport*>& reports,
                          const TableFilter& filter);
 
-// Sorts the devices table by column (0 = Name, left to right), as if its header were clicked.
-// -1 for devices.ini order.
-void tables_set_device_sort(int column, bool descending);
+enum class TableKind
+{
+    DEVICES,
+    PORTS,
+    MODULES,
+};
+
+// Sorts a table by column (0 = Name, left to right), as if its header were clicked. -1 for
+// the original order. Every table sorts by a header click; hovering a header shows its help.
+void tables_set_sort(TableKind kind, int column, bool descending);
 
 // Right-clicking a row opens a menu with Reset Port Counters (1734-AENT/AENTR only). Returns
 // true once per pick, with the device's IP.

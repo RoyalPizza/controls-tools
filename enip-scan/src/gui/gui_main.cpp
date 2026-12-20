@@ -6,10 +6,10 @@
 //   --devices    the device list (default: devices.ini next to the exe)
 //   --refresh    start a refresh straight away
 //   --sort <column> [--descending]
-//                sort the devices table by that column (0 = Name), as a header click would
-//   --test-click <x> <y> <left|right> <ms>
-//                a mouse click at window pixel x, y, ms after the first results show
-//                (repeatable; for checking menus and buttons)
+//                sort the --page table by that column (0 = Name), as a header click would
+//   --test-click <x> <y> <left|right|hover> <ms>
+//                a mouse click (or, for hover, only a move) at window pixel x, y, ms after the
+//                first results show (repeatable; for checking menus, buttons and tooltips)
 //   --screenshot <out.bmp> [--page devices|ports|modules] [--delay <ms>]
 //                save the window after the delay and quit (for checking the UI)
 #include "enip.hpp"
@@ -71,6 +71,7 @@ struct TestClick
     float x = 0.0f;
     float y = 0.0f;
     int button = 0; // ImGuiMouseButton
+    bool hover_only = false;
     ULONGLONG after_ms = 0;
     bool pressed = false;
     bool done = false;
@@ -377,6 +378,7 @@ static bool read_command_line()
             click.x = (float)atof(values[0].c_str());
             click.y = (float)atof(values[1].c_str());
             click.button = values[2] == "right" ? ImGuiMouseButton_Right : ImGuiMouseButton_Left;
+            click.hover_only = values[2] == "hover";
             click.after_ms = (ULONGLONG)atoi(values[3].c_str());
             gui.test_clicks.push_back(click);
             i += 4;
@@ -409,7 +411,10 @@ static bool read_command_line()
         }
     }
     LocalFree(arguments);
-    tables_set_device_sort(sort_column, sort_descending);
+    TableKind kind = gui.page == Page::PORTS     ? TableKind::PORTS
+                     : gui.page == Page::MODULES ? TableKind::MODULES
+                                                 : TableKind::DEVICES;
+    tables_set_sort(kind, sort_column, sort_descending);
     gui.screenshot_at = GetTickCount64() + (ULONGLONG)delay_ms;
     return ok;
 }
@@ -663,6 +668,11 @@ static void run_frame()
         }
         ImGuiIO& io = ImGui::GetIO();
         io.AddMousePosEvent(click.x, click.y);
+        if (click.hover_only)
+        {
+            click.done = true;
+            break;
+        }
         io.AddMouseButtonEvent(click.button, !click.pressed);
         click.done = click.pressed;
         click.pressed = true;

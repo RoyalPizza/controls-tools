@@ -8,12 +8,12 @@
 //                                               a whole refresh without the window, CSV saved
 //   enip-scan-tests.exe --find <range>          ListIdentity over a range, print who answers
 #include "cip.hpp"
-#include "device_sort.hpp"
 #include "enip.hpp"
 #include "log.hpp"
 #include "probe.hpp"
 #include "report.hpp"
 #include "scan.hpp"
+#include "table_columns.hpp"
 
 #include <winsock2.h>
 #include <windows.h>
@@ -42,6 +42,11 @@ static void test_ranges();
 static void test_status_text();
 static void test_csv();
 static void test_device_sort();
+static void test_port_sort();
+static void test_module_sort();
+static void test_column_text();
+static void check_order(const char* table, int column, bool descending, const std::string& order,
+                        const char* expected);
 static void fill_sort_device(DeviceReport& report, int rank);
 static int run_read(int count, char** arguments);
 static int run_live(const char* devices_path, const char* out_folder);
@@ -82,6 +87,9 @@ int main(int count, char** arguments)
         test_status_text();
         test_csv();
         test_device_sort();
+        test_port_sort();
+        test_module_sort();
+        test_column_text();
         log_output(failures == 0 ? "all checks passed" : "%d checks failed", failures);
         result = failures == 0 ? 0 : 1;
     }
@@ -337,7 +345,6 @@ static void test_device_sort()
     {
         fill_sort_device(devices[rank], rank);
     }
-    devices[3].name = "";
     devices[3].ip = "10.0.0.1";
     devices[3].result = ProbeResult::NOT_READ;
 
@@ -345,32 +352,153 @@ static void test_device_sort()
     for (int column = 0; column < DEVICE_COLUMN_COUNT; column++)
     {
         bool d_has_value = column == COLUMN_IP || column == COLUMN_RESULT;
-        const char* ascending = d_has_value ? "DABC" : "ABCD";
-        const char* descending = "CBAD"; // D: largest-last when it has a value, missing-last else
-
         for (int pass = 0; pass < 2; pass++)
         {
             std::vector<const DeviceReport*> rows = { &devices[2], &devices[0], &devices[3],
                                                       &devices[1] };
-            device_sort_rows(rows, column, pass == 1);
+            table_sort_devices(rows, column, pass == 1);
             std::string order;
             for (const DeviceReport* row : rows)
             {
                 order += letters[row - devices.data()];
             }
-            const char* expected = pass == 1 ? descending : ascending;
-            if (order != expected)
-            {
-                failures++;
-                log_error("FAILED: sort column %d %s: got %s, expected %s", column,
-                          pass == 1 ? "descending" : "ascending", order.c_str(), expected);
-            }
+            // Descending puts D last either way: smallest when it has a value, missing when not.
+            check_order("devices", column, pass == 1, order,
+                        pass == 1 ? "CBAD" : (d_has_value ? "DABC" : "ABCD"));
         }
     }
 
     std::vector<const DeviceReport*> rows = { &devices[2], &devices[0] };
-    device_sort_rows(rows, -1, false);
+    table_sort_devices(rows, -1, false);
     check(rows[0] == &devices[2], "no sort column keeps the list order");
+}
+
+// Every Ports column, both ways: port A < B < C in every column; port D (on device D) has only
+// an IP and a port number, both the smallest.
+static void test_port_sort()
+{
+    std::vector<DeviceReport> devices(4);
+    for (int rank = 0; rank < 3; rank++)
+    {
+        fill_sort_device(devices[rank], rank);
+        EthernetPort& port = devices[rank].ports[0];
+        port.instance = rank + 1;
+        port.speed = { true, 100 };
+        const uint32_t flags[] = { 0x00, 0x01, 0x03 }; // link down, 100M half, 100M full
+        port.flags = { true, flags[rank] };
+        port.has_mac = true;
+        port.mac = { 0x00, 0x00, 0xBC, 0x00, 0x00, (uint8_t)(rank + 1) };
+        const uint32_t counts[] = { 5, 10, 200 };
+        port.has_interface_counters = true;
+        port.interface_counters.fill(counts[rank]);
+        port.media_counters.fill(counts[rank]);
+    }
+    devices[3].ip = "10.0.0.1";
+    devices[3].ports.push_back(EthernetPort()); // instance 0, nothing read
+
+    const char letters[] = { 'A', 'B', 'C', 'D' };
+    for (int column = 0; column < PORT_COLUMN_COUNT; column++)
+    {
+        bool d_has_value = column == PORT_COLUMN_IP || column == PORT_COLUMN_PORT;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            const int order_in[] = { 2, 0, 3, 1 };
+            std::vector<PortRow> rows;
+            for (int index : order_in)
+            {
+                PortRow row;
+                row.report = &devices[index];
+                row.port = &devices[index].ports[0];
+                rows.push_back(row);
+            }
+            table_sort_ports(rows, column, pass == 1);
+            std::string order;
+            for (const PortRow& row : rows)
+            {
+                order += letters[row.report - devices.data()];
+            }
+            check_order("ports", column, pass == 1, order,
+                        pass == 1 ? "CBAD" : (d_has_value ? "DABC" : "ABCD"));
+        }
+    }
+}
+
+// Every Modules column, both ways: module A < B < C; module D answered nothing, slot 0.
+static void test_module_sort()
+{
+    std::vector<DeviceReport> devices(4);
+    for (int rank = 0; rank < 3; rank++)
+    {
+        fill_sort_device(devices[rank], rank);
+        ModuleSlot& module = devices[rank].modules[0];
+        module.slot = rank + 1;
+        module.identity = devices[rank].identity; // product, revision, status, serial ranked
+        const char* errors[] = { "a: late", "B: refused", "c: timed out" };
+        module.error = errors[rank];
+    }
+    devices[3].ip = "10.0.0.1";
+    devices[3].modules.push_back(ModuleSlot()); // slot 0, no answer, no error text
+
+    const char letters[] = { 'A', 'B', 'C', 'D' };
+    for (int column = 0; column < MODULE_COLUMN_COUNT; column++)
+    {
+        bool d_has_value = column == MODULE_COLUMN_IP || column == MODULE_COLUMN_SLOT;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            const int order_in[] = { 2, 0, 3, 1 };
+            std::vector<ModuleRow> rows;
+            for (int index : order_in)
+            {
+                ModuleRow row;
+                row.report = &devices[index];
+                row.module = &devices[index].modules[0];
+                rows.push_back(row);
+            }
+            table_sort_modules(rows, column, pass == 1);
+            std::string order;
+            for (const ModuleRow& row : rows)
+            {
+                order += letters[row.report - devices.data()];
+            }
+            check_order("modules", column, pass == 1, order,
+                        pass == 1 ? "CBAD" : (d_has_value ? "DABC" : "ABCD"));
+        }
+    }
+}
+
+// Every column of every table has a full name and help text.
+static void test_column_text()
+{
+    for (int column = 0; column < DEVICE_COLUMN_COUNT; column++)
+    {
+        check(table_device_column_name(column)[0] != '\0' &&
+                  strlen(table_device_column_help(column)) > 40,
+              "devices column has a name and help");
+    }
+    for (int column = 0; column < PORT_COLUMN_COUNT; column++)
+    {
+        check(table_port_column_name(column)[0] != '\0' &&
+                  strlen(table_port_column_help(column)) > 40,
+              "ports column has a name and help");
+    }
+    for (int column = 0; column < MODULE_COLUMN_COUNT; column++)
+    {
+        check(table_module_column_name(column)[0] != '\0' &&
+                  strlen(table_module_column_help(column)) > 40,
+              "modules column has a name and help");
+    }
+}
+
+static void check_order(const char* table, int column, bool descending, const std::string& order,
+                        const char* expected)
+{
+    if (order == expected)
+    {
+        return;
+    }
+    failures++;
+    log_error("FAILED: %s sort column %d %s: got %s, expected %s", table, column,
+              descending ? "descending" : "ascending", order.c_str(), expected);
 }
 
 // Rank 0, 1 or 2: the smallest, middle or largest value in every column.

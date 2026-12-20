@@ -1,8 +1,8 @@
 #include "gui/tables.hpp"
 
-#include "device_sort.hpp"
 #include "enip.hpp"
 #include "gui/theme.hpp"
+#include "table_columns.hpp"
 
 #include "imgui.h"
 
@@ -10,74 +10,42 @@
 #include <cstdio>
 #include <string>
 
+// Click a header to sort, again to reverse, a third time for the original order.
 constexpr ImGuiTableFlags TABLE_FLAGS =
     ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable |
     ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_BordersOuter |
-    ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Reorderable | ImGuiTableFlags_Hideable;
+    ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Reorderable | ImGuiTableFlags_Hideable |
+    ImGuiTableFlags_Sortable | ImGuiTableFlags_SortTristate;
 constexpr int FROZEN_COLUMNS = 2; // name and IP stay put when scrolling sideways
 constexpr int FROZEN_ROWS = 1;
-
-enum class CounterSource
-{
-    INTERFACE,
-    MEDIA,
-};
-
-// A ports-table counter column. Error counters come first and are red when not zero. Titles
-// are the counters' full names (probe.cpp).
-struct CounterColumn
-{
-    CounterSource source;
-    int index;
-    bool is_error;
-};
-
-constexpr CounterColumn PORT_COUNTERS[] = {
-    { CounterSource::MEDIA, (int)MediaCounter::FCS_ERRORS, true },
-    { CounterSource::MEDIA, (int)MediaCounter::ALIGNMENT_ERRORS, true },
-    { CounterSource::INTERFACE, (int)InterfaceCounter::IN_ERRORS, true },
-    { CounterSource::INTERFACE, (int)InterfaceCounter::IN_DISCARDS, true },
-    { CounterSource::INTERFACE, (int)InterfaceCounter::OUT_ERRORS, true },
-    { CounterSource::INTERFACE, (int)InterfaceCounter::OUT_DISCARDS, true },
-    { CounterSource::MEDIA, (int)MediaCounter::LATE_COLLISIONS, true },
-    { CounterSource::MEDIA, (int)MediaCounter::EXCESSIVE_COLLISIONS, true },
-    { CounterSource::MEDIA, (int)MediaCounter::SINGLE_COLLISIONS, true },
-    { CounterSource::MEDIA, (int)MediaCounter::MULTIPLE_COLLISIONS, true },
-    { CounterSource::MEDIA, (int)MediaCounter::MAC_TRANSMIT_ERRORS, true },
-    { CounterSource::MEDIA, (int)MediaCounter::MAC_RECEIVE_ERRORS, true },
-    { CounterSource::MEDIA, (int)MediaCounter::CARRIER_SENSE_ERRORS, true },
-    { CounterSource::MEDIA, (int)MediaCounter::FRAME_TOO_LONG, true },
-    { CounterSource::MEDIA, (int)MediaCounter::SQE_TEST_ERRORS, true },
-    { CounterSource::MEDIA, (int)MediaCounter::DEFERRED_TRANSMISSIONS, false },
-    { CounterSource::INTERFACE, (int)InterfaceCounter::IN_UNICAST, false },
-    { CounterSource::INTERFACE, (int)InterfaceCounter::IN_NON_UNICAST, false },
-    { CounterSource::INTERFACE, (int)InterfaceCounter::IN_UNKNOWN_PROTOCOLS, false },
-    { CounterSource::INTERFACE, (int)InterfaceCounter::IN_OCTETS, false },
-    { CounterSource::INTERFACE, (int)InterfaceCounter::OUT_UNICAST, false },
-    { CounterSource::INTERFACE, (int)InterfaceCounter::OUT_NON_UNICAST, false },
-    { CounterSource::INTERFACE, (int)InterfaceCounter::OUT_OCTETS, false },
-};
+constexpr float TOOLTIP_WIDTH_EM = 32.0f; // header help wraps at this many font heights
 
 // Connection Manager counters that count failures (see probe.cpp).
 constexpr bool CONNECTION_COUNTER_IS_ERROR[CONNECTION_COUNTER_COUNT] = {
     false, true, true, true, false, false, false, true,
 };
 
-// Click a header to sort, again to reverse, a third time for devices.ini order.
-constexpr ImGuiTableFlags DEVICE_SORT_FLAGS =
-    ImGuiTableFlags_Sortable | ImGuiTableFlags_SortTristate;
+// A table's sort: column -1 for the original order.
+struct TableSort
+{
+    int column = -1;
+    bool descending = false;
+};
 
-// The devices table's sort, kept here because the table gets a new ID after each refresh (so
-// its columns fit the new data) and ImGui's own sort state would reset with it.
-static int device_sort_column = -1;
-static bool device_sort_descending = false;
+// Kept here, not only in ImGui, so it can be set from the command line (--sort) and restored
+// if a table is ever created again.
+static TableSort sorts[3];
 
 // A row's right-click menu asked for a counter reset (taken by gui_main after the frame).
 static bool reset_requested = false;
 static std::string reset_ip;
 static bool busy = false;
 
-static void setup_device_column(const char* title, int& column);
+static void setup_columns(TableKind kind, int count);
+static const char* column_name(TableKind kind, int column);
+static const char* column_help(TableKind kind, int column);
+static void header_row(TableKind kind, int count);
+static void read_sort(TableKind kind);
 static void setup_frozen();
 static void draw_row_menu(const DeviceReport& report);
 static void name_cells(const DeviceReport& report, bool problem);
@@ -90,40 +58,13 @@ void tables_draw_devices(const std::vector<const DeviceReport*>& reports,
                          const TableFilter& filter)
 {
     const ThemeColors& colors = theme_colors();
-    if (!ImGui::BeginTable("devices", DEVICE_COLUMN_COUNT, TABLE_FLAGS | DEVICE_SORT_FLAGS))
+    if (!ImGui::BeginTable("devices", DEVICE_COLUMN_COUNT, TABLE_FLAGS))
     {
         return;
     }
-    setup_frozen();
-    int column = 0;
-    setup_device_column("Name", column);
-    setup_device_column("IP", column);
-    setup_device_column("Result", column);
-    setup_device_column("Product", column);
-    setup_device_column("Revision", column);
-    setup_device_column("Status", column);
-    setup_device_column("Ring Topology", column);
-    setup_device_column("Ring Status", column);
-    setup_device_column("Ring Supervisor (IP, MAC)", column);
-    for (int i = 0; i < CONNECTION_COUNTER_COUNT; i++)
-    {
-        setup_device_column(probe_connection_counter_name(i), column);
-    }
-    setup_device_column("Port Errors", column);
-    setup_device_column("Modules Not Answering or Faulted", column);
-    setup_device_column("Serial", column);
-    setup_device_column("First Error", column);
-    setup_device_column("Port Counter Reset", column);
-    ImGui::TableHeadersRow();
-
-    ImGuiTableSortSpecs* sort = ImGui::TableGetSortSpecs();
-    if (sort != nullptr)
-    {
-        device_sort_column = sort->SpecsCount > 0 ? sort->Specs[0].ColumnIndex : -1;
-        device_sort_descending =
-            sort->SpecsCount > 0 && sort->Specs[0].SortDirection == ImGuiSortDirection_Descending;
-        sort->SpecsDirty = false;
-    }
+    setup_columns(TableKind::DEVICES, DEVICE_COLUMN_COUNT);
+    header_row(TableKind::DEVICES, DEVICE_COLUMN_COUNT);
+    read_sort(TableKind::DEVICES);
 
     std::vector<const DeviceReport*> rows;
     for (const DeviceReport* report : reports)
@@ -135,7 +76,8 @@ void tables_draw_devices(const std::vector<const DeviceReport*>& reports,
         }
         rows.push_back(report);
     }
-    device_sort_rows(rows, device_sort_column, device_sort_descending);
+    const TableSort& sort = sorts[(int)TableKind::DEVICES];
+    table_sort_devices(rows, sort.column, sort.descending);
 
     for (const DeviceReport* report : rows)
     {
@@ -188,9 +130,9 @@ void tables_draw_devices(const std::vector<const DeviceReport*>& reports,
         }
 
         ImGui::TableNextColumn();
-        number_cell(!report->ports.empty(), device_port_errors(*report), true);
+        number_cell(!report->ports.empty(), table_device_port_errors(*report), true);
         ImGui::TableNextColumn();
-        number_cell(!report->modules.empty(), (uint64_t)device_bad_modules(*report), true);
+        number_cell(!report->modules.empty(), (uint64_t)table_device_bad_modules(*report), true);
         ImGui::TableNextColumn();
         if (identity.valid)
         {
@@ -208,28 +150,15 @@ void tables_draw_devices(const std::vector<const DeviceReport*>& reports,
 void tables_draw_ports(const std::vector<const DeviceReport*>& reports, const TableFilter& filter)
 {
     const ThemeColors& colors = theme_colors();
-    int counter_count = (int)(sizeof(PORT_COUNTERS) / sizeof(PORT_COUNTERS[0]));
-    int columns = 6 + counter_count;
-    if (!ImGui::BeginTable("ports", columns, TABLE_FLAGS))
+    if (!ImGui::BeginTable("ports", PORT_COLUMN_COUNT, TABLE_FLAGS))
     {
         return;
     }
-    setup_frozen();
-    ImGui::TableSetupColumn("Name");
-    ImGui::TableSetupColumn("IP");
-    ImGui::TableSetupColumn("Port");
-    ImGui::TableSetupColumn("Link");
-    ImGui::TableSetupColumn("Error Total");
-    for (const CounterColumn& column : PORT_COUNTERS)
-    {
-        ImGui::TableSetupColumn(column.source == CounterSource::MEDIA
-                                    ? probe_media_counter_name((MediaCounter)column.index)
-                                    : probe_interface_counter_name(
-                                          (InterfaceCounter)column.index));
-    }
-    ImGui::TableSetupColumn("MAC");
-    ImGui::TableHeadersRow();
+    setup_columns(TableKind::PORTS, PORT_COLUMN_COUNT);
+    header_row(TableKind::PORTS, PORT_COLUMN_COUNT);
+    read_sort(TableKind::PORTS);
 
+    std::vector<PortRow> rows;
     for (const DeviceReport* report : reports)
     {
         if (!tables_text_matches(*report, filter))
@@ -238,43 +167,50 @@ void tables_draw_ports(const std::vector<const DeviceReport*>& reports, const Ta
         }
         for (const EthernetPort& port : report->ports)
         {
-            bool problem = port_has_problem(port);
-            if (filter.only_problems && !problem)
+            if (filter.only_problems && !port_has_problem(port))
             {
                 continue;
             }
-            ImGui::TableNextRow();
-            name_cells(*report, problem);
-
-            ImGui::TableNextColumn();
-            if (port.label.empty())
-            {
-                ImGui::Text("%d", port.instance);
-            }
-            else
-            {
-                ImGui::Text("%d %s", port.instance, port.label.c_str());
-            }
-            ImGui::TableNextColumn();
-            std::string link = probe_link_text(port);
-            bool link_ok = link.find("full") != std::string::npos;
-            text_cell(link.c_str(), link_ok ? colors.ok : colors.warning);
-            ImGui::TableNextColumn();
-            number_cell(port.has_interface_counters || port.has_media_counters,
-                        probe_port_error_total(port), true);
-
-            for (const CounterColumn& column : PORT_COUNTERS)
-            {
-                ImGui::TableNextColumn();
-                bool media = column.source == CounterSource::MEDIA;
-                bool valid = media ? port.has_media_counters : port.has_interface_counters;
-                uint32_t value = media ? port.media_counters[column.index]
-                                       : port.interface_counters[column.index];
-                number_cell(valid, value, column.is_error);
-            }
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(port.has_mac ? probe_mac_text(port.mac).c_str() : "");
+            PortRow row;
+            row.report = report;
+            row.port = &port;
+            rows.push_back(row);
         }
+    }
+    const TableSort& sort = sorts[(int)TableKind::PORTS];
+    table_sort_ports(rows, sort.column, sort.descending);
+
+    for (const PortRow& row : rows)
+    {
+        const EthernetPort& port = *row.port;
+        ImGui::TableNextRow();
+        name_cells(*row.report, port_has_problem(port));
+
+        ImGui::TableNextColumn();
+        if (port.label.empty())
+        {
+            ImGui::Text("%d", port.instance);
+        }
+        else
+        {
+            ImGui::Text("%d %s", port.instance, port.label.c_str());
+        }
+        ImGui::TableNextColumn();
+        std::string link = probe_link_text(port);
+        bool link_ok = link.find("full") != std::string::npos;
+        text_cell(link.c_str(), link_ok ? colors.ok : colors.warning);
+        ImGui::TableNextColumn();
+        number_cell(port.has_interface_counters || port.has_media_counters,
+                    probe_port_error_total(port), true);
+
+        for (int i = 0; i < PORT_COUNTER_COLUMN_COUNT; i++)
+        {
+            ImGui::TableNextColumn();
+            ReadValue counter = table_port_counter(port, i);
+            number_cell(counter.valid, counter.value, PORT_COUNTER_COLUMNS[i].is_error);
+        }
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(port.has_mac ? probe_mac_text(port.mac).c_str() : "");
     }
     ImGui::EndTable();
 }
@@ -283,22 +219,15 @@ void tables_draw_modules(const std::vector<const DeviceReport*>& reports,
                          const TableFilter& filter)
 {
     const ThemeColors& colors = theme_colors();
-    int columns = 8;
-    if (!ImGui::BeginTable("modules", columns, TABLE_FLAGS))
+    if (!ImGui::BeginTable("modules", MODULE_COLUMN_COUNT, TABLE_FLAGS))
     {
         return;
     }
-    setup_frozen();
-    ImGui::TableSetupColumn("Name");
-    ImGui::TableSetupColumn("IP");
-    ImGui::TableSetupColumn("Slot");
-    ImGui::TableSetupColumn("Product");
-    ImGui::TableSetupColumn("Revision");
-    ImGui::TableSetupColumn("Status");
-    ImGui::TableSetupColumn("Serial");
-    ImGui::TableSetupColumn("Error");
-    ImGui::TableHeadersRow();
+    setup_columns(TableKind::MODULES, MODULE_COLUMN_COUNT);
+    header_row(TableKind::MODULES, MODULE_COLUMN_COUNT);
+    read_sort(TableKind::MODULES);
 
+    std::vector<ModuleRow> rows;
     for (const DeviceReport* report : reports)
     {
         if (!tables_text_matches(*report, filter))
@@ -307,47 +236,61 @@ void tables_draw_modules(const std::vector<const DeviceReport*>& reports,
         }
         for (const ModuleSlot& module : report->modules)
         {
-            const Identity& identity = module.identity;
-            bool problem = !identity.valid || probe_identity_faulted(identity.status);
+            bool problem =
+                !module.identity.valid || probe_identity_faulted(module.identity.status);
             if (filter.only_problems && !problem)
             {
                 continue;
             }
-            ImGui::TableNextRow();
-            name_cells(*report, problem);
-            ImGui::TableNextColumn();
-            ImGui::Text("%d", module.slot);
-            ImGui::TableNextColumn();
-            if (!identity.valid)
-            {
-                text_cell("no answer", colors.fault);
-                ImGui::TableNextColumn();
-                ImGui::TableNextColumn();
-                ImGui::TableNextColumn();
-            }
-            else
-            {
-                ImGui::TextUnformatted(identity.product_name.c_str());
-                ImGui::TableNextColumn();
-                ImGui::Text("%u.%03u", identity.revision_major, identity.revision_minor);
-                ImGui::TableNextColumn();
-                std::string status = probe_identity_status_text(identity.status);
-                text_cell(status.c_str(),
-                          probe_identity_faulted(identity.status) ? colors.fault : colors.text);
-                ImGui::TableNextColumn();
-                ImGui::Text("%08X", identity.serial);
-            }
-            ImGui::TableNextColumn();
-            text_cell(module.error.c_str(), colors.warning);
+            ModuleRow row;
+            row.report = report;
+            row.module = &module;
+            rows.push_back(row);
         }
+    }
+    const TableSort& sort = sorts[(int)TableKind::MODULES];
+    table_sort_modules(rows, sort.column, sort.descending);
+
+    for (const ModuleRow& row : rows)
+    {
+        const ModuleSlot& module = *row.module;
+        const Identity& identity = module.identity;
+        bool problem = !identity.valid || probe_identity_faulted(identity.status);
+        ImGui::TableNextRow();
+        name_cells(*row.report, problem);
+        ImGui::TableNextColumn();
+        ImGui::Text("%d", module.slot);
+        ImGui::TableNextColumn();
+        if (!identity.valid)
+        {
+            text_cell("no answer", colors.fault);
+            ImGui::TableNextColumn();
+            ImGui::TableNextColumn();
+            ImGui::TableNextColumn();
+        }
+        else
+        {
+            ImGui::TextUnformatted(identity.product_name.c_str());
+            ImGui::TableNextColumn();
+            ImGui::Text("%u.%03u", identity.revision_major, identity.revision_minor);
+            ImGui::TableNextColumn();
+            std::string status = probe_identity_status_text(identity.status);
+            text_cell(status.c_str(),
+                      probe_identity_faulted(identity.status) ? colors.fault : colors.text);
+            ImGui::TableNextColumn();
+            ImGui::Text("%08X", identity.serial);
+        }
+        ImGui::TableNextColumn();
+        text_cell(module.error.c_str(), colors.warning);
     }
     ImGui::EndTable();
 }
 
-void tables_set_device_sort(int column, bool descending)
+void tables_set_sort(TableKind kind, int column, bool descending)
 {
-    device_sort_column = column >= 0 && column < DEVICE_COLUMN_COUNT ? column : -1;
-    device_sort_descending = descending;
+    TableSort& sort = sorts[(int)kind];
+    sort.column = column;
+    sort.descending = descending;
 }
 
 bool tables_take_reset_request(std::string& ip)
@@ -377,20 +320,97 @@ bool tables_text_matches(const DeviceReport& report, const TableFilter& filter)
            contains_ignoring_case(report.identity.product_name, filter.text);
 }
 
-// Restores the remembered sort on a freshly created table.
-static void setup_device_column(const char* title, int& column)
+// Full names, and the remembered sort restored on a freshly created table.
+static void setup_columns(TableKind kind, int count)
 {
-    ImGuiTableColumnFlags flags = 0;
-    if (column == device_sort_column)
+    setup_frozen();
+    const TableSort& sort = sorts[(int)kind];
+    for (int column = 0; column < count; column++)
     {
-        flags |= ImGuiTableColumnFlags_DefaultSort;
-        if (device_sort_descending)
+        ImGuiTableColumnFlags flags = 0;
+        if (column == sort.column)
         {
-            flags |= ImGuiTableColumnFlags_PreferSortDescending;
+            flags |= ImGuiTableColumnFlags_DefaultSort;
+            if (sort.descending)
+            {
+                flags |= ImGuiTableColumnFlags_PreferSortDescending;
+            }
+        }
+        ImGui::TableSetupColumn(column_name(kind, column), flags);
+    }
+}
+
+static const char* column_name(TableKind kind, int column)
+{
+    switch (kind)
+    {
+        case TableKind::DEVICES:
+            return table_device_column_name(column);
+        case TableKind::PORTS:
+            return table_port_column_name(column);
+        case TableKind::MODULES:
+            return table_module_column_name(column);
+    }
+    return "";
+}
+
+static const char* column_help(TableKind kind, int column)
+{
+    switch (kind)
+    {
+        case TableKind::DEVICES:
+            return table_device_column_help(column);
+        case TableKind::PORTS:
+            return table_port_column_help(column);
+        case TableKind::MODULES:
+            return table_module_column_help(column);
+    }
+    return "";
+}
+
+// The header row, drawn cell by cell (TableHeadersRow can't show a tooltip): hovering a
+// header shows its full name and what the column means.
+static void header_row(TableKind kind, int count)
+{
+    ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+    for (int column = 0; column < count; column++)
+    {
+        if (!ImGui::TableSetColumnIndex(column))
+        {
+            continue;
+        }
+        ImGui::PushID(column);
+        ImGui::TableHeader(ImGui::TableGetColumnName(column));
+        ImGui::PopID();
+        if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        {
+            continue;
+        }
+        if (ImGui::BeginTooltip())
+        {
+            ImGui::TextUnformatted(column_name(kind, column));
+            ImGui::Separator();
+            ImGui::PushTextWrapPos(ImGui::GetFontSize() * TOOLTIP_WIDTH_EM);
+            ImGui::TextUnformatted(column_help(kind, column));
+            ImGui::PopTextWrapPos();
+            ImGui::EndTooltip();
         }
     }
-    ImGui::TableSetupColumn(title, flags);
-    column++;
+}
+
+// Takes a header click into the remembered sort.
+static void read_sort(TableKind kind)
+{
+    ImGuiTableSortSpecs* specs = ImGui::TableGetSortSpecs();
+    if (specs == nullptr)
+    {
+        return;
+    }
+    TableSort& sort = sorts[(int)kind];
+    sort.column = specs->SpecsCount > 0 ? specs->Specs[0].ColumnIndex : -1;
+    sort.descending =
+        specs->SpecsCount > 0 && specs->Specs[0].SortDirection == ImGuiSortDirection_Descending;
+    specs->SpecsDirty = false;
 }
 
 static void setup_frozen()
