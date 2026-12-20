@@ -2,7 +2,8 @@
 setlocal enabledelayedexpansion
 
 rem Builds bin\enip-scan.exe (the app) and bin\enip-scan-tests.exe (checks, and --read/--live/
-rem --find from a console). "build.bat" for debug, "build.bat release" for optimized.
+rem --find from a console). "build.bat" for debug, "build.bat release" for optimized,
+rem "build.bat asan" for a debug build with AddressSanitizer in bin\asan\ (stress testing).
 
 cd /d "%~dp0"
 
@@ -21,6 +22,7 @@ if errorlevel 1 goto no_msvc
 
 :have_cl
 if not exist bin mkdir bin
+if "%1"=="asan" if not exist bin\asan mkdir bin\asan
 if not exist obj mkdir obj
 del /q obj\*.obj 2>nul
 
@@ -30,6 +32,10 @@ set MODE=/Zi /Od /MTd
 set LINK_FLAGS=/nologo /WX /DEBUG
 if "%1"=="release" set MODE=/O2 /DNDEBUG /MT
 if "%1"=="release" set LINK_FLAGS=/nologo /WX
+set OUT=bin
+if "%1"=="asan" set MODE=/Zi /Od /MD /fsanitize=address
+if "%1"=="asan" set LINK_FLAGS=/nologo /WX /DEBUG /INCREMENTAL:NO
+if "%1"=="asan" set OUT=bin\asan
 rem /we4062: a switch on an enum must handle every member.
 set OURS=%COMMON% %MODE% /W4 /WX /we4062
 set IMGUI_INCLUDE=/external:I third-party\imgui /external:I third-party\imgui\backends /external:W0
@@ -85,10 +91,12 @@ rem Vendored code: warnings off, never fails the build on them.
 cl /c %COMMON% %MODE% /W0 /Ithird-party\imgui %IMGUI%
 if errorlevel 1 exit /b 1
 
-link %LINK_FLAGS% /SUBSYSTEM:CONSOLE /OUT:bin\enip-scan-tests.exe %SHARED_OBJ% %TESTS_OBJ% %LIBS%
+link %LINK_FLAGS% /SUBSYSTEM:CONSOLE /OUT:%OUT%\enip-scan-tests.exe %SHARED_OBJ% %TESTS_OBJ% %LIBS%
 if errorlevel 1 exit /b 1
-link %LINK_FLAGS% /SUBSYSTEM:WINDOWS /MANIFEST:NO /OUT:bin\enip-scan.exe %SHARED_OBJ% %GUI_OBJ% %IMGUI_OBJ% obj\app.res %LIBS% gdi32.lib shell32.lib d3d11.lib dxgi.lib d3dcompiler.lib dwmapi.lib
+link %LINK_FLAGS% /SUBSYSTEM:WINDOWS /MANIFEST:NO /OUT:%OUT%\enip-scan.exe %SHARED_OBJ% %GUI_OBJ% %IMGUI_OBJ% obj\app.res %LIBS% gdi32.lib shell32.lib d3d11.lib dxgi.lib d3dcompiler.lib dwmapi.lib
 if errorlevel 1 exit /b 1
+rem The AddressSanitizer runtime comes with MSVC; the exes need it next to them.
+if "%1"=="asan" copy /y "%VCToolsInstallDir%bin\Hostx64\x64\clang_rt.asan_dynamic-x86_64.dll" %OUT%\ >nul
 exit /b 0
 
 :no_msvc

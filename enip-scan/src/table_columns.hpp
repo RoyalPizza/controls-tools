@@ -121,6 +121,11 @@ const char* table_port_column_help(int column);
 const char* table_module_column_name(int column);
 const char* table_module_column_help(int column);
 
+// Short header labels: the full name is in the header tooltip. "" out of range.
+const char* table_device_column_short_name(int column);
+const char* table_port_column_short_name(int column);
+const char* table_module_column_short_name(int column);
+
 // Troubleshooting for a column that can show a problem, shown under the help in the header
 // tooltip: what is normal, what usually causes a bad value, and how to tell the causes apart.
 struct Troubleshooting

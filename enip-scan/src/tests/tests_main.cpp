@@ -7,9 +7,13 @@
 //   enip-scan-tests.exe --live <devices.ini> <out folder>
 //                                               a whole refresh without the window, CSV saved
 //   enip-scan-tests.exe --find <range>          ListIdentity over a range, print who answers
+//   enip-scan-tests.exe --fuzz <count> [seed]   feed random and corrupted bytes and text to
+//                                               every parser (stress testing); a crash or a
+//                                               hang is a failure
 #include "cip.hpp"
 #include "details.hpp"
 #include "enip.hpp"
+#include "ini.hpp"
 #include "log.hpp"
 #include "probe.hpp"
 #include "report.hpp"
@@ -53,6 +57,7 @@ static void fill_sort_device(DeviceReport& report, int rank);
 static int run_read(int count, char** arguments);
 static int run_live(const char* devices_path, const char* out_folder);
 static int run_find(const char* range);
+static int run_fuzz(int iterations, uint32_t seed);
 static void print_report(const DeviceReport& report);
 
 int main(int count, char** arguments)
@@ -77,6 +82,10 @@ int main(int count, char** arguments)
     {
         result = run_find(arguments[2]);
     }
+    else if ((count == 3 || count == 4) && strcmp(arguments[1], "--fuzz") == 0)
+    {
+        result = run_fuzz(atoi(arguments[2]), count == 4 ? (uint32_t)atoi(arguments[3]) : 1u);
+    }
     else if (count == 1)
     {
         test_register_session();
@@ -99,7 +108,7 @@ int main(int count, char** arguments)
     else
     {
         log_error("usage: enip-scan-tests [--read <ip> [--slots N] [--trace]] "
-                  "[--live <devices.ini> <out folder>] [--find <range>]");
+                  "[--live <devices.ini> <out folder>] [--find <range>] [--fuzz <count> [seed]]");
         result = 2;
     }
 
@@ -548,6 +557,42 @@ static void test_column_text()
                   strlen(table_module_column_help(column)) > 40,
               "modules column has a name and help");
     }
+
+    // Short header names: present, no longer than the full name, unique in their table.
+    typedef const char* (*NameFunction)(int);
+    struct NamePair
+    {
+        NameFunction full;
+        NameFunction shortened;
+        int count;
+        const char* table;
+    };
+    const NamePair pairs[] = {
+        { table_device_column_name, table_device_column_short_name, DEVICE_COLUMN_COUNT,
+          "devices" },
+        { table_port_column_name, table_port_column_short_name, PORT_COLUMN_COUNT, "ports" },
+        { table_module_column_name, table_module_column_short_name, MODULE_COLUMN_COUNT,
+          "modules" },
+    };
+    for (const NamePair& pair : pairs)
+    {
+        for (int column = 0; column < pair.count; column++)
+        {
+            const char* shortened = pair.shortened(column);
+            bool ok = shortened != nullptr && shortened[0] != '\0' &&
+                      strlen(shortened) <= strlen(pair.full(column));
+            for (int other = 0; ok && other < column; other++)
+            {
+                ok = strcmp(shortened, pair.shortened(other)) != 0;
+            }
+            if (!ok)
+            {
+                printf("  %s column %d: short name \"%s\" for \"%s\"\n", pair.table, column,
+                       shortened ? shortened : "(null)", pair.full(column));
+            }
+            check(ok, "short column name present, shorter, unique");
+        }
+    }
 }
 
 // The POINT Guard fault causes decode as 1734-UM013 Tables 25-29 list them.
@@ -830,4 +875,176 @@ static void print_report(const DeviceReport& report)
             log_output("   slot %2d: no answer: %s", module.slot, module.error.c_str());
         }
     }
+}
+
+// ---- Fuzzing ----
+
+static uint32_t fuzz_state = 1;
+
+static uint32_t fuzz_next()
+{
+    // xorshift32
+    fuzz_state ^= fuzz_state << 13;
+    fuzz_state ^= fuzz_state >> 17;
+    fuzz_state ^= fuzz_state << 5;
+    return fuzz_state;
+}
+
+static uint32_t fuzz_below(uint32_t limit)
+{
+    return limit == 0 ? 0 : fuzz_next() % limit;
+}
+
+// Random bytes, or a good template with a few bytes changed, cut short or lengthened.
+static void fuzz_bytes(const std::vector<uint8_t>& good, std::vector<uint8_t>& out)
+{
+    out = good;
+    switch (fuzz_below(4))
+    {
+        case 0:
+        {
+            out.resize(fuzz_below(700));
+            for (uint8_t& byte : out)
+            {
+                byte = (uint8_t)fuzz_next();
+            }
+            break;
+        }
+        case 1:
+        {
+            for (uint32_t i = 0, n = 1 + fuzz_below(4); i < n && !out.empty(); i++)
+            {
+                out[fuzz_below((uint32_t)out.size())] = (uint8_t)fuzz_next();
+            }
+            break;
+        }
+        case 2:
+            out.resize(fuzz_below((uint32_t)out.size() + 1));
+            break;
+        default:
+        {
+            for (uint32_t i = 0, n = fuzz_below(64); i < n; i++)
+            {
+                out.push_back((uint8_t)fuzz_next());
+            }
+            // and a length field set to its largest
+            if (out.size() >= 6)
+            {
+                size_t at = fuzz_below((uint32_t)out.size() - 1);
+                out[at] = 0xFF;
+                out[at + 1] = 0xFF;
+            }
+            break;
+        }
+    }
+}
+
+static void fuzz_text(std::string& out)
+{
+    static const char* const PIECES[] = {
+        "[device]", "[settings]", "name", "ip", "=", "slots", "timeout_ms", "threads", "\n",
+        "\r\n", " ", ";", "#", "10.1.1.", "255", "-", "/", "0", "99999999999", ".", "\xEF\xBB\xBF",
+        "\xFF", "find_range", "read_modules", "yes", "127.0.0.1", "/20", "/32", "-254", "\t",
+    };
+    out.clear();
+    for (uint32_t i = 0, n = fuzz_below(40); i < n; i++)
+    {
+        if (fuzz_below(5) == 0)
+        {
+            out.push_back((char)fuzz_next());
+        }
+        else
+        {
+            out += PIECES[fuzz_below((uint32_t)(sizeof(PIECES) / sizeof(PIECES[0])))];
+        }
+    }
+}
+
+static int run_fuzz(int iterations, uint32_t seed)
+{
+    fuzz_state = seed == 0 ? 1 : seed;
+    // Good templates to corrupt: a CIP reply with data, an RR payload, a ListIdentity reply.
+    std::vector<uint8_t> cip_good = { 0x81, 0x00, 0x00, 0x00, 0x01, 0x00, 0x0C, 0x00, 0xC4, 0x00,
+                                      0x07, 0x0E, 0x65, 0x00, 0x02, 0xEE, 0xFF, 0xC0, 0x05, 'A',
+                                      'E',  'N',  'T',  'R' };
+    std::vector<uint8_t> rr_good;
+    enip_build_rr_payload(cip_good, 2, rr_good);
+    std::vector<uint8_t> identity_good;
+    {
+        std::vector<uint8_t> item;
+        cip_put_u16(item, 1);
+        item.resize(item.size() + 16, 0);
+        cip_put_u16(item, 1);
+        cip_put_u16(item, 12);
+        cip_put_u16(item, 196);
+        item.push_back(7);
+        item.push_back(14);
+        cip_put_u16(item, 0x0065);
+        cip_put_u32(item, 0xC0FFEE01);
+        item.push_back(5);
+        item.insert(item.end(), { 'A', 'E', 'N', 'T', 'R' });
+        item.push_back(3);
+        cip_put_u16(identity_good, 1);
+        cip_put_u16(identity_good, 0x000C);
+        cip_put_u16(identity_good, (uint16_t)item.size());
+        identity_good.insert(identity_good.end(), item.begin(), item.end());
+    }
+
+    ULONGLONG started = GetTickCount64();
+    uint64_t parsed = 0;
+    std::vector<uint8_t> bytes;
+    std::vector<uint8_t> found;
+    std::string text;
+    for (int i = 0; i < iterations; i++)
+    {
+        fuzz_bytes(cip_good, bytes);
+        CipReply reply;
+        if (cip_parse_reply(bytes.data(), bytes.size(), reply))
+        {
+            parsed++;
+            cip_status_text(reply);
+            CipReader reader = cip_reader(reply.data);
+            while (reader.ok)
+            {
+                switch (fuzz_below(6))
+                {
+                    case 0: cip_read_u8(reader); break;
+                    case 1: cip_read_u16(reader); break;
+                    case 2: cip_read_u32(reader); break;
+                    case 3: cip_read_u64(reader); break;
+                    case 4: cip_read_short_string(reader); break;
+                    default: cip_read_string(reader); break;
+                }
+            }
+        }
+        cip_general_status_name((uint8_t)fuzz_next());
+        cip_extended_status_name((uint16_t)fuzz_next());
+
+        fuzz_bytes(rr_good, bytes);
+        parsed += enip_parse_rr_payload(bytes.data(), bytes.size(), found) ? 1 : 0;
+
+        fuzz_bytes(identity_good, bytes);
+        EnipIdentity identity;
+        parsed += enip_parse_list_identity(bytes.data(), bytes.size(), identity) ? 1 : 0;
+        if (bytes.size() >= 24)
+        {
+            enip_parse_header(bytes.data());
+        }
+
+        fuzz_text(text);
+        IniFile ini;
+        std::vector<int> bad_lines;
+        ini_parse(text, ini, bad_lines);
+        std::vector<std::string> addresses;
+        std::string error;
+        scan_expand_range(text, addresses, error);
+        uint32_t address = 0;
+        enip_parse_ip(text, address);
+        details_fault_text(fuzz_below(2) ? "1734-IB8S/B" : text, fuzz_below(2) == 0,
+                           (int)fuzz_next());
+    }
+    log_output("fuzz: %d rounds (seed %u), %llu inputs parsed as valid, %llu ms, no crash",
+               iterations, seed, (unsigned long long)parsed,
+               (unsigned long long)(GetTickCount64() - started));
+    return 0;
 }

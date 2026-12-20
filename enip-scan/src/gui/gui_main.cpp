@@ -12,6 +12,10 @@
 //                first results show (repeatable; for checking menus, buttons and tooltips)
 //   --screenshot <out.bmp> [--page devices|ports|modules] [--delay <ms>]
 //                save the window after the delay and quit (for checking the UI)
+//   --test-soak <count> [--snapshots <folder>]
+//                refresh count times back to back, showing a different page and opening
+//                Details each time, and log memory, handles, threads and CPU after each; then
+//                quit (stress testing). --snapshots saves the CSV files there instead
 #include "enip.hpp"
 #include "file.hpp"
 #include "gui/details_view.hpp"
@@ -32,7 +36,9 @@
 #include <winsock2.h>
 #include <windows.h>
 #include <d3d11.h>
+#include <psapi.h>
 #include <shellapi.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <cmath>
@@ -182,6 +188,10 @@ struct Gui
     ULONGLONG results_at = 0; // when the first results showed, for test clicks
     std::string screenshot_path;
     ULONGLONG screenshot_at = 0;
+    int soak_count = 0; // --test-soak: refreshes left to start
+    int soak_done = 0;
+    bool soak_next = false;
+    std::string snapshots_folder; // where the CSV files go (snapshots\ next to the exe)
 };
 
 static Gui gui;
@@ -203,6 +213,8 @@ static void adapter_ips(std::vector<std::string>& out);
 static void draw_reset_all_window();
 static void on_scan_progress();
 static void collect_shown();
+static void soak_step();
+static void log_process_use(const char* when);
 static void run_frame();
 static void draw_menu();
 static void draw_logo(ImDrawList* draw, ImVec2 center, float size);
@@ -234,6 +246,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     log_open_file(gui.app_folder + LOG_FILE_NAME, gui.app_folder + PREVIOUS_LOG_FILE_NAME);
     log_info("enip-scan %s starting", VERSION_TEXT);
     gui.devices_path = gui.app_folder + DEVICES_FILE_NAME;
+    gui.snapshots_folder = gui.app_folder + SNAPSHOTS_FOLDER_NAME;
     if (!read_command_line())
     {
         return 1;
@@ -558,6 +571,21 @@ static bool read_command_line()
         {
             tables_set_log_tooltips(true);
         }
+        else if (argument == "--test-soak" && has_next)
+        {
+            gui.soak_count = atoi(next.c_str());
+            gui.refresh_at_start = gui.soak_count > 0;
+            i++;
+        }
+        else if (argument == "--snapshots" && has_next)
+        {
+            gui.snapshots_folder = next;
+            if (gui.snapshots_folder.back() != '\\')
+            {
+                gui.snapshots_folder += '\\';
+            }
+            i++;
+        }
         else if (argument == "--descending")
         {
             sort_descending = true;
@@ -770,8 +798,7 @@ static void on_scan_progress()
     gui.saved_folder.clear();
 
     std::string folder;
-    bool saved = report_save(gui.app_folder + SNAPSHOTS_FOLDER_NAME, gui.scan.started_time,
-                             gui.results, folder);
+    bool saved = report_save(gui.snapshots_folder, gui.scan.started_time, gui.results, folder);
     int answered = 0;
     int problems = 0;
     int resets_asked = 0;
@@ -816,6 +843,82 @@ static void on_scan_progress()
     {
         gui.status += " Saving the CSV files failed (see enip-scan.log).";
     }
+    if (gui.soak_count > 0)
+    {
+        gui.soak_done++;
+        char when[64];
+        snprintf(when, sizeof(when), "soak refresh %d (%d ms)", gui.soak_done,
+                 gui.scan.elapsed_ms);
+        log_process_use(when);
+        gui.soak_next = true;
+    }
+}
+
+// --test-soak: the next refresh, on another page and with Details open, until done.
+static void soak_step()
+{
+    if (!gui.soak_next || gui.scan.running)
+    {
+        return;
+    }
+    gui.soak_next = false;
+    if (gui.soak_done >= gui.soak_count)
+    {
+        // Let Details finish its read so the last numbers include it, then quit.
+        details_view_shutdown(gui.details);
+        log_process_use("soak finished");
+        gui.quit = true;
+        return;
+    }
+    gui.page = (Page)(gui.soak_done % 3);
+    gui.select_page = true;
+    if (!gui.results.empty())
+    {
+        const DeviceReport& report = gui.results[(size_t)gui.soak_done % gui.results.size()];
+        details_view_open(gui.details, report, gui.list.probe, gui.hwnd, DETAILS_MESSAGE);
+    }
+    start_refresh({});
+}
+
+// One log line with what the process holds: memory, handles, threads, GDI and USER objects and
+// CPU time used so far (stress testing: these must stay flat across refreshes).
+static void log_process_use(const char* when)
+{
+    HANDLE process = GetCurrentProcess();
+    PROCESS_MEMORY_COUNTERS_EX memory = {};
+    memory.cb = sizeof(memory);
+    K32GetProcessMemoryInfo(process, (PROCESS_MEMORY_COUNTERS*)&memory, sizeof(memory));
+    DWORD handles = 0;
+    GetProcessHandleCount(process, &handles);
+    DWORD gdi = GetGuiResources(process, GR_GDIOBJECTS);
+    DWORD user = GetGuiResources(process, GR_USEROBJECTS);
+
+    int threads = 0;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snapshot != INVALID_HANDLE_VALUE)
+    {
+        THREADENTRY32 entry = {};
+        entry.dwSize = sizeof(entry);
+        DWORD self = GetCurrentProcessId();
+        for (BOOL more = Thread32First(snapshot, &entry); more;
+             more = Thread32Next(snapshot, &entry))
+        {
+            threads += entry.th32OwnerProcessID == self ? 1 : 0;
+        }
+        CloseHandle(snapshot);
+    }
+
+    FILETIME created, exited, kernel, user_time;
+    GetProcessTimes(process, &created, &exited, &kernel, &user_time);
+    ULARGE_INTEGER k = { { kernel.dwLowDateTime, kernel.dwHighDateTime } };
+    ULARGE_INTEGER u = { { user_time.dwLowDateTime, user_time.dwHighDateTime } };
+    const double MS_PER_FILETIME_TICK = 0.0001;
+    log_info("use: %s: working set %.1f MB, private %.1f MB, peak working set %.1f MB, "
+             "handles %lu, threads %d, GDI %lu, USER %lu, CPU %.0f ms",
+             when, (double)memory.WorkingSetSize / 1048576.0,
+             (double)memory.PrivateUsage / 1048576.0,
+             (double)memory.PeakWorkingSetSize / 1048576.0, handles, threads, gdi, user,
+             (double)(k.QuadPart + u.QuadPart) * MS_PER_FILETIME_TICK);
 }
 
 static void collect_shown()
@@ -905,6 +1008,7 @@ static void run_frame()
                        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x,
                               viewport->WorkPos.y + viewport->WorkSize.y),
                        gui.dpi_scale);
+    soak_step();
     tables_set_busy(gui.scan.running);
     draw_menu();
     draw_toolbar();

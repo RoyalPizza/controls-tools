@@ -83,6 +83,7 @@ slots = 14               ; optional; without it the rack is read until 3 empty s
 enip-scan-tests.exe --read 10.1.1.20 [--slots 14] [--trace]   one device, printed
 enip-scan-tests.exe --find 10.1.1.1-254                        who answers ListIdentity
 enip-scan-tests.exe --live devices.ini C:\out                  a whole refresh, CSV saved
+enip-scan-tests.exe --fuzz 500000 [seed]                       parser fuzzing (stress test)
 ```
 
 ## Build
@@ -91,8 +92,21 @@ enip-scan-tests.exe --live devices.ini C:\out                  a whole refresh, 
 is a git submodule (`third-party/imgui`, v1.93.1): after cloning, run
 `git submodule update --init`.
 
-Without hardware: `python -I tools/fake_aentr.py` starts fake devices on 127.0.0.2-6,
+Without hardware: `python -I tools/fake_aentr.py` starts fake devices on 127.0.0.2-8,
 and `python -I tools/fake_aentr.py --print` prints a `devices.ini` for them.
+
+## Stress testing
+
+- `build.bat asan`: a debug build with AddressSanitizer in `bin\asan\` (memory errors stop it
+  with a report).
+- `python -I tools/stress_devices.py --many 200` starts 200 healthy fake racks plus 12 hostile
+  devices (garbage, truncated, hanging, byte-at-a-time, corrupted, flooding replies);
+  `--print` gives their `devices.ini`.
+- `enip-scan-tests.exe --fuzz 500000 [seed]` feeds random and corrupted bytes and text to every
+  parser.
+- `enip-scan.exe --devices stress.ini --test-soak 300 --snapshots C:\temp\snap` refreshes 300
+  times back to back (another page and Details each time) and logs memory, handles, threads,
+  GDI/USER objects and CPU time after each refresh.
 
 ## Not checked on real hardware yet
 

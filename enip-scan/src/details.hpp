@@ -49,13 +49,15 @@ struct DetailsJob
     HWND notify = nullptr;
     UINT notify_message = 0;
     volatile LONG finished = 0;
+    volatile LONG cancel = 0; // set to stop a running read early (between requests)
     bool running = false;
 };
 
 // Reads the product-specific data of a device the last refresh read. Never fails outright:
-// what went wrong is in details.error or per point.
+// what went wrong is in details.error or per point. Stops early if *cancel becomes non-zero,
+// or once the device stops answering (the remaining points say so without asking).
 void details_read(const DeviceReport& report, const ProbeSettings& settings,
-                  DeviceDetails& details);
+                  DeviceDetails& details, volatile LONG* cancel = nullptr);
 
 // Starts details_read on a thread; notify gets message when it is done. Returns false if the
 // thread couldn't start (or one is still running).
@@ -67,6 +69,9 @@ bool details_check_finished(DetailsJob& job);
 
 // Waits for a running read (closing the program).
 void details_wait(DetailsJob& job);
+
+// Asks a running read to stop and waits for it: at most one request's timeout.
+void details_cancel(DetailsJob& job);
 
 // True if this device has product-specific data to show (an AENTR with safety modules).
 bool details_has_product_data(const DeviceReport& report);

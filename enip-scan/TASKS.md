@@ -22,3 +22,12 @@
   standard CIP; shows "-" where unsupported.
 - Details for other products: ACS880 active fault and warning codes, 843ES status, GuardLogix
   diagnostics.
+
+## From the stress test (2026-12-20)
+
+- **A device that answers every request slowly** (each reply just under timeout_ms) is read to
+  the end: about 45 x timeout per adapter, so one such device can make a refresh take ~30 s
+  or more. A per-device time limit would cap it; ask before building.
+- **Big tables redraw every row each frame** (about 4 ms a frame with ~2,900 module rows,
+  only while the mouse moves). Drawing only the visible rows would cut it; not needed at
+  site sizes.

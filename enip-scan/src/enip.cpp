@@ -21,7 +21,8 @@ constexpr size_t TRACE_BYTES_PER_LINE = 64;
 constexpr size_t UDP_BUFFER_SIZE = 1500;
 
 static bool send_all(EnipSession& session, const std::vector<uint8_t>& bytes);
-static bool receive_exact(EnipSession& session, uint8_t* out, size_t count);
+static bool receive_exact(EnipSession& session, uint8_t* out, size_t count,
+                          ULONGLONG deadline);
 static bool exchange(EnipSession& session, uint16_t command, const std::vector<uint8_t>& payload,
                      EnipHeader& reply_header, std::vector<uint8_t>& reply_payload);
 static void set_error(EnipSession& session, const char* what);
@@ -365,11 +366,35 @@ static bool send_all(EnipSession& session, const std::vector<uint8_t>& bytes)
     return true;
 }
 
-static bool receive_exact(EnipSession& session, uint8_t* out, size_t count)
+// Reads exactly count bytes by the deadline (a tick count). The deadline covers the whole
+// reply: a device sending a byte at a time can't keep resetting it.
+static bool receive_exact(EnipSession& session, uint8_t* out, size_t count, ULONGLONG deadline)
 {
     size_t received = 0;
     while (received < count)
     {
+        ULONGLONG now = GetTickCount64();
+        if (now >= deadline)
+        {
+            session.error = "no reply (timed out)";
+            return false;
+        }
+        ULONGLONG left_ms = deadline - now;
+        fd_set readable;
+        FD_ZERO(&readable);
+        FD_SET(session.socket, &readable);
+        timeval wait = { (long)(left_ms / 1000), (long)(left_ms % 1000) * 1000 };
+        int ready = select(0, &readable, nullptr, nullptr, &wait);
+        if (ready == 0)
+        {
+            session.error = "no reply (timed out)";
+            return false;
+        }
+        if (ready < 0)
+        {
+            set_error(session, "receive failed");
+            return false;
+        }
         int result = recv(session.socket, (char*)out + received, (int)(count - received), 0);
         if (result == 0)
         {
@@ -400,8 +425,9 @@ static bool exchange(EnipSession& session, uint16_t command, const std::vector<u
         return false;
     }
 
+    ULONGLONG deadline = GetTickCount64() + (ULONGLONG)session.timeout_ms;
     uint8_t header_bytes[ENIP_HEADER_SIZE];
-    if (!receive_exact(session, header_bytes, sizeof(header_bytes)))
+    if (!receive_exact(session, header_bytes, sizeof(header_bytes), deadline))
     {
         return false;
     }
@@ -412,7 +438,8 @@ static bool exchange(EnipSession& session, uint16_t command, const std::vector<u
         return false;
     }
     reply_payload.resize(reply_header.len);
-    if (reply_header.len > 0 && !receive_exact(session, reply_payload.data(), reply_header.len))
+    if (reply_header.len > 0 &&
+        !receive_exact(session, reply_payload.data(), reply_header.len, deadline))
     {
         return false;
     }

@@ -610,6 +610,40 @@ const char* table_device_column_name(int column)
     return "";
 }
 
+// Short header labels (the full name shows on hover). Indexed by column.
+constexpr const char* DEVICE_SHORT_NAMES[DEVICE_COLUMN_COUNT] = {
+    "Name",          "IP",           "Result",       "Product",     "Rev",
+    "Status",        "Ring",         "Ring Status",  "Supervisor",  "Opens",
+    "Open Fmt Rej",  "Open Res Rej", "Open Oth Rej", "Closes",      "Close Fmt Rej",
+    "Close Oth Rej", "Timeouts",     "Port Err",     "Bad Mod",     "Serial",
+    "First Error",
+};
+constexpr const char* PORT_SHORT_NAMES[PORT_COLUMN_COUNT] = {
+    "Name",        "IP",         "Port",      "Link",       "Err Total", "FCS",
+    "Align",       "In Err",     "In Disc",   "Out Err",    "Out Disc",  "Late Coll",
+    "Exc Coll",    "Single Coll", "Multi Coll", "MAC Tx Err", "MAC Rx Err", "Carrier",
+    "Too Long",    "SQE",        "Deferred",  "In Ucast",   "In Non-Ucast", "In Unk Proto",
+    "In Octets",   "Out Ucast",  "Out Non-Ucast", "Out Octets", "MAC",
+};
+constexpr const char* MODULE_SHORT_NAMES[MODULE_COLUMN_COUNT] = {
+    "Name", "IP", "Slot", "Product", "Rev", "Status", "Serial", "Error",
+};
+
+const char* table_device_column_short_name(int column)
+{
+    return column >= 0 && column < DEVICE_COLUMN_COUNT ? DEVICE_SHORT_NAMES[column] : "";
+}
+
+const char* table_port_column_short_name(int column)
+{
+    return column >= 0 && column < PORT_COLUMN_COUNT ? PORT_SHORT_NAMES[column] : "";
+}
+
+const char* table_module_column_short_name(int column)
+{
+    return column >= 0 && column < MODULE_COLUMN_COUNT ? MODULE_SHORT_NAMES[column] : "";
+}
+
 const char* table_device_column_help(int column)
 {
     if (column >= COLUMN_COUNTERS && column < COLUMN_PORT_ERRORS)

@@ -20,6 +20,7 @@ constexpr ImGuiTableFlags TABLE_FLAGS =
 constexpr int FROZEN_COLUMNS = 2; // name and IP stay put when scrolling sideways
 constexpr int FROZEN_ROWS = 1;
 constexpr float TOOLTIP_WIDTH_EM = 32.0f; // header help wraps at this many font heights
+constexpr float SORT_ARROW_SCALE = 0.65f;  // the sort arrow's size in ImGui's TableHeader
 
 // Connection Manager counters that count failures (see probe.cpp).
 constexpr bool CONNECTION_COUNTER_IS_ERROR[CONNECTION_COUNTER_COUNT] = {
@@ -52,6 +53,7 @@ static int shown_tooltip = -1; // the column whose tooltip showed last frame, fo
 
 static void setup_columns(TableKind kind, int count);
 static const char* column_name(TableKind kind, int column);
+static const char* column_short_name(TableKind kind, int column);
 static const char* column_help(TableKind kind, int column);
 static const Troubleshooting* column_troubleshooting(TableKind kind, int column);
 static int column_counter_kind(TableKind kind, int column);
@@ -62,6 +64,9 @@ static void setup_frozen();
 static void draw_row_menu(const DeviceReport& report);
 static void name_cells(const DeviceReport& report, bool problem);
 static void text_cell(const char* text, ImU32 color);
+static void centered_text(const char* text);
+static void revision_cell(const Identity& identity);
+static void serial_cell(const Identity& identity);
 static void number_cell(bool valid, uint64_t value, bool is_error);
 static bool contains_ignoring_case(const std::string& text, const std::string& part);
 static bool port_has_problem(const EthernetPort& port);
@@ -102,11 +107,11 @@ void tables_draw_devices(const std::vector<const DeviceReport*>& reports,
 
         const Identity& identity = report->identity;
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(identity.valid ? identity.product_name.c_str() : "");
+        centered_text(identity.valid ? identity.product_name.c_str() : "");
         ImGui::TableNextColumn();
         if (identity.valid)
         {
-            ImGui::Text("%u.%03u", identity.revision_major, identity.revision_minor);
+            revision_cell(identity);
         }
         ImGui::TableNextColumn();
         if (identity.valid)
@@ -118,8 +123,7 @@ void tables_draw_devices(const std::vector<const DeviceReport*>& reports,
 
         const DlrState& dlr = report->dlr;
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(dlr.topology.valid ? probe_dlr_topology_text(dlr.topology.value)
-                                                  : "");
+        centered_text(dlr.topology.valid ? probe_dlr_topology_text(dlr.topology.value) : "");
         ImGui::TableNextColumn();
         if (dlr.network_status.valid)
         {
@@ -131,7 +135,7 @@ void tables_draw_devices(const std::vector<const DeviceReport*>& reports,
         {
             std::string supervisor =
                 enip_ip_text(dlr.supervisor_ip) + "  " + probe_mac_text(dlr.supervisor_mac);
-            ImGui::TextUnformatted(supervisor.c_str());
+            centered_text(supervisor.c_str());
         }
 
         for (int i = 0; i < CONNECTION_COUNTER_COUNT; i++)
@@ -148,7 +152,7 @@ void tables_draw_devices(const std::vector<const DeviceReport*>& reports,
         ImGui::TableNextColumn();
         if (identity.valid)
         {
-            ImGui::Text("%08X", identity.serial);
+            serial_cell(identity);
         }
         ImGui::TableNextColumn();
         text_cell(report->error.c_str(), colors.warning);
@@ -196,14 +200,12 @@ void tables_draw_ports(const std::vector<const DeviceReport*>& reports, const Ta
         name_cells(*row.report, port_has_problem(port));
 
         ImGui::TableNextColumn();
-        if (port.label.empty())
+        std::string port_text = std::to_string(port.instance);
+        if (!port.label.empty())
         {
-            ImGui::Text("%d", port.instance);
+            port_text += " " + port.label;
         }
-        else
-        {
-            ImGui::Text("%d %s", port.instance, port.label.c_str());
-        }
+        centered_text(port_text.c_str());
         ImGui::TableNextColumn();
         std::string link = probe_link_text(port);
         bool link_ok = link.find("full") != std::string::npos;
@@ -219,7 +221,7 @@ void tables_draw_ports(const std::vector<const DeviceReport*>& reports, const Ta
             number_cell(counter.valid, counter.value, PORT_COUNTER_COLUMNS[i].is_error);
         }
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(port.has_mac ? probe_mac_text(port.mac).c_str() : "");
+        centered_text(port.has_mac ? probe_mac_text(port.mac).c_str() : "");
     }
     ImGui::EndTable();
 }
@@ -268,7 +270,7 @@ void tables_draw_modules(const std::vector<const DeviceReport*>& reports,
         ImGui::TableNextRow();
         name_cells(*row.report, problem);
         ImGui::TableNextColumn();
-        ImGui::Text("%d", module.slot);
+        centered_text(std::to_string(module.slot).c_str());
         ImGui::TableNextColumn();
         if (!identity.valid)
         {
@@ -279,15 +281,15 @@ void tables_draw_modules(const std::vector<const DeviceReport*>& reports,
         }
         else
         {
-            ImGui::TextUnformatted(identity.product_name.c_str());
+            centered_text(identity.product_name.c_str());
             ImGui::TableNextColumn();
-            ImGui::Text("%u.%03u", identity.revision_major, identity.revision_minor);
+            revision_cell(identity);
             ImGui::TableNextColumn();
             std::string status = probe_identity_status_text(identity.status);
             text_cell(status.c_str(),
                       probe_identity_faulted(identity.status) ? colors.fault : colors.text);
             ImGui::TableNextColumn();
-            ImGui::Text("%08X", identity.serial);
+            serial_cell(identity);
         }
         ImGui::TableNextColumn();
         text_cell(module.error.c_str(), colors.warning);
@@ -345,7 +347,8 @@ bool tables_text_matches(const DeviceReport& report, const TableFilter& filter)
            contains_ignoring_case(report.identity.product_name, filter.text);
 }
 
-// Full names, and the remembered sort restored on a freshly created table.
+// Short names (the full name is in the header tooltip), and the remembered sort restored on
+// a freshly created table.
 static void setup_columns(TableKind kind, int count)
 {
     setup_frozen();
@@ -361,7 +364,7 @@ static void setup_columns(TableKind kind, int count)
                 flags |= ImGuiTableColumnFlags_PreferSortDescending;
             }
         }
-        ImGui::TableSetupColumn(column_name(kind, column), flags);
+        ImGui::TableSetupColumn(column_short_name(kind, column), flags);
     }
 }
 
@@ -375,6 +378,20 @@ static const char* column_name(TableKind kind, int column)
             return table_port_column_name(column);
         case TableKind::MODULES:
             return table_module_column_name(column);
+    }
+    return "";
+}
+
+static const char* column_short_name(TableKind kind, int column)
+{
+    switch (kind)
+    {
+        case TableKind::DEVICES:
+            return table_device_column_short_name(column);
+        case TableKind::PORTS:
+            return table_port_column_short_name(column);
+        case TableKind::MODULES:
+            return table_module_column_short_name(column);
     }
     return "";
 }
@@ -393,8 +410,8 @@ static const char* column_help(TableKind kind, int column)
     return "";
 }
 
-// The header row, drawn cell by cell (TableHeadersRow can't show a tooltip): hovering a
-// header shows its full name and what the column means.
+// The header row, drawn cell by cell (TableHeadersRow can't show a tooltip or center): hovering
+// a header shows its full name and what the column means.
 static void header_row(TableKind kind, int count)
 {
     int showing = -1;
@@ -406,7 +423,17 @@ static void header_row(TableKind kind, int count)
             continue;
         }
         ImGui::PushID(column);
-        ImGui::TableHeader(ImGui::TableGetColumnName(column));
+        // Centered in the room left of the sort arrow (TableHeader draws its label at the
+        // cursor and the arrow at the cell's right edge).
+        const char* label = ImGui::TableGetColumnName(column);
+        float arrow = ImGui::GetFontSize() * SORT_ARROW_SCALE + ImGui::GetStyle().FramePadding.x;
+        float room = ImGui::GetContentRegionAvail().x - arrow;
+        float width = ImGui::CalcTextSize(label).x;
+        if (room > width)
+        {
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (room - width) * 0.5f);
+        }
+        ImGui::TableHeader(label);
         ImGui::PopID();
         // A short delay that a slightly moving mouse doesn't restart (the default tooltip
         // flags also want the mouse to stand still, which a hand on a mouse rarely does).
@@ -530,7 +557,8 @@ static void name_cells(const DeviceReport& report, bool problem)
     // The name is a selectable spanning the row, so the whole row takes the right click.
     ImGui::TableNextColumn();
     ImGui::PushID(ImGui::TableGetRowIndex());
-    ImGui::Selectable(report.name.empty() ? "-" : report.name.c_str(), false,
+    float cell_x = ImGui::GetCursorPosX();
+    ImGui::Selectable("##row", false,
                       ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap |
                           ImGuiSelectableFlags_AllowDoubleClick);
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
@@ -544,8 +572,13 @@ static void name_cells(const DeviceReport& report, bool problem)
         ImGui::EndPopup();
     }
     ImGui::PopID();
+    // The name over the selectable, centered in its own cell (a spanning selectable's label
+    // would center across the whole row).
+    ImGui::SameLine();
+    ImGui::SetCursorPosX(cell_x);
+    centered_text(report.name.empty() ? "-" : report.name.c_str());
     ImGui::TableNextColumn();
-    ImGui::TextUnformatted(report.ip.c_str());
+    centered_text(report.ip.c_str());
 }
 
 static void draw_row_menu(const DeviceReport& report)
@@ -589,8 +622,35 @@ static void draw_row_menu(const DeviceReport& report)
 static void text_cell(const char* text, ImU32 color)
 {
     ImGui::PushStyleColor(ImGuiCol_Text, color);
-    ImGui::TextUnformatted(text);
+    centered_text(text);
     ImGui::PopStyleColor();
+}
+
+// Text in the middle of the cell. The cursor never moves past the cell's edge, so centering
+// can't widen an auto-fitting column.
+static void centered_text(const char* text)
+{
+    float room = ImGui::GetContentRegionAvail().x;
+    float width = ImGui::CalcTextSize(text).x;
+    if (room > width)
+    {
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (room - width) * 0.5f);
+    }
+    ImGui::TextUnformatted(text);
+}
+
+static void revision_cell(const Identity& identity)
+{
+    char text[16];
+    snprintf(text, sizeof(text), "%u.%03u", identity.revision_major, identity.revision_minor);
+    centered_text(text);
+}
+
+static void serial_cell(const Identity& identity)
+{
+    char text[16];
+    snprintf(text, sizeof(text), "%08X", identity.serial);
+    centered_text(text);
 }
 
 // Blank when not read; red when an error counter isn't zero.
@@ -598,7 +658,7 @@ static void number_cell(bool valid, uint64_t value, bool is_error)
 {
     if (!valid)
     {
-        ImGui::TextDisabled("-");
+        text_cell("-", ImGui::GetColorU32(ImGuiCol_TextDisabled));
         return;
     }
     char text[24];

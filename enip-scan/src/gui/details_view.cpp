@@ -1,6 +1,7 @@
 #include "gui/details_view.hpp"
 
 #include "enip.hpp"
+#include "log.hpp"
 #include "gui/theme.hpp"
 #include "report.hpp"
 
@@ -22,7 +23,14 @@ static void label_value(const char* label, const std::string& value, ImU32 color
 void details_view_open(DetailsView& view, const DeviceReport& report,
                        const ProbeSettings& settings, HWND notify, UINT message)
 {
-    details_wait(view.job); // a read for the previous device finishes first
+    // A read for the previous device stops first (one request's wait at most).
+    if (view.job.running)
+    {
+        ULONGLONG started = GetTickCount64();
+        details_cancel(view.job);
+        log_info("details: stopped the read of %s in %d ms", view.job.report.ip.c_str(),
+                 (int)(GetTickCount64() - started));
+    }
     view.open = true;
     view.place = true;
     view.report = report;

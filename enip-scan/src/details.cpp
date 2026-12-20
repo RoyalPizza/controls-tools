@@ -86,11 +86,13 @@ constexpr SafetyRead SAFETY_READS[] = {
 
 static bool starts_with(const std::string& text, const char* prefix);
 static void read_safety_module(EnipSession& session, const ModuleSlot& module,
-                               const ProbeSettings& settings, SafetyModuleDetails& out);
+                               const ProbeSettings& settings, volatile LONG* cancel, bool& lost,
+                               SafetyModuleDetails& out);
+static bool cancelled(volatile LONG* cancel);
 static DWORD WINAPI details_thread(LPVOID parameter);
 
 void details_read(const DeviceReport& report, const ProbeSettings& settings,
-                  DeviceDetails& details)
+                  DeviceDetails& details, volatile LONG* cancel)
 {
     details = DeviceDetails();
     details.ip = report.ip;
@@ -110,8 +112,14 @@ void details_read(const DeviceReport& report, const ProbeSettings& settings,
         details.read_ms = (int)(GetTickCount64() - started);
         return;
     }
+    bool lost = false;
     for (const ModuleSlot& module : report.modules)
     {
+        if (cancelled(cancel))
+        {
+            details.error = "stopped (another Details read was asked for)";
+            break;
+        }
         if (!module.identity.valid || details_safety_kind(module.identity.product_name)[0] == 0)
         {
             continue;
@@ -119,7 +127,7 @@ void details_read(const DeviceReport& report, const ProbeSettings& settings,
         SafetyModuleDetails safety;
         safety.slot = module.slot;
         safety.product = module.identity.product_name;
-        read_safety_module(session, module, settings, safety);
+        read_safety_module(session, module, settings, cancel, lost, safety);
         details.safety_modules.push_back(safety);
     }
     enip_close(session);
@@ -141,6 +149,7 @@ bool details_start(DetailsJob& job, const DeviceReport& report, const ProbeSetti
     job.notify = notify;
     job.notify_message = message;
     job.finished = 0;
+    job.cancel = 0;
     job.thread = CreateThread(nullptr, 0, details_thread, &job, 0, nullptr);
     if (job.thread == nullptr)
     {
@@ -159,6 +168,16 @@ bool details_check_finished(DetailsJob& job)
     }
     details_wait(job);
     return true;
+}
+
+void details_cancel(DetailsJob& job)
+{
+    if (!job.running)
+    {
+        return;
+    }
+    InterlockedExchange(&job.cancel, 1);
+    details_wait(job);
 }
 
 void details_wait(DetailsJob& job)
@@ -247,7 +266,8 @@ static bool starts_with(const std::string& text, const char* prefix)
 // Every point of one module: Get_Attribute_Single on its diagnostic object, instance point+1,
 // routed through the adapter's backplane to its slot.
 static void read_safety_module(EnipSession& session, const ModuleSlot& module,
-                               const ProbeSettings& settings, SafetyModuleDetails& out)
+                               const ProbeSettings& settings, volatile LONG* cancel, bool& lost,
+                               SafetyModuleDetails& out)
 {
     for (const SafetyRead& read : SAFETY_READS)
     {
@@ -268,9 +288,16 @@ static void read_safety_module(EnipSession& session, const ModuleSlot& module,
             cip_build_unconnected_send(embedded, CIP_PORT_BACKPLANE, (uint8_t)module.slot,
                                        settings.slot_timeout_ms, message);
             CipReply reply;
-            if (!enip_request(session, message, reply))
+            if (lost || cancelled(cancel))
             {
+                fault.text = lost ? "Not read: the device stopped answering" : "Not read: stopped";
+            }
+            else if (!enip_request(session, message, reply))
+            {
+                // The connection can't be trusted after this (a late reply would answer the
+                // next request), so the rest of the points aren't asked.
                 fault.text = "No reply: " + session.error;
+                lost = true;
             }
             else if (reply.general_status != CIP_STATUS_SUCCESS)
             {
@@ -296,10 +323,15 @@ static void read_safety_module(EnipSession& session, const ModuleSlot& module,
     }
 }
 
+static bool cancelled(volatile LONG* cancel)
+{
+    return cancel != nullptr && InterlockedCompareExchange(cancel, 0, 0) != 0;
+}
+
 static DWORD WINAPI details_thread(LPVOID parameter)
 {
     DetailsJob* job = (DetailsJob*)parameter;
-    details_read(job->report, job->settings, job->details);
+    details_read(job->report, job->settings, job->details, &job->cancel);
     InterlockedExchange(&job->finished, 1);
     PostMessageW(job->notify, job->notify_message, 0, 0);
     return 0;
