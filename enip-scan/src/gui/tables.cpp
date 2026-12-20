@@ -5,8 +5,11 @@
 
 #include "imgui.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstring>
+#include <string>
 
 constexpr ImGuiTableFlags TABLE_FLAGS =
     ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable |
@@ -65,6 +68,51 @@ constexpr const char* CONNECTION_COUNTER_TITLES[CONNECTION_COUNTER_COUNT] = {
     "Closes",     "Close fmt",  "Close other",  "Conn timeouts",
 };
 
+// Devices-table columns, in order. The counters fill the run starting at COLUMN_COUNTERS.
+enum DeviceColumn
+{
+    COLUMN_NAME,
+    COLUMN_IP,
+    COLUMN_RESULT,
+    COLUMN_PRODUCT,
+    COLUMN_REVISION,
+    COLUMN_STATUS,
+    COLUMN_RING,
+    COLUMN_RING_STATUS,
+    COLUMN_SUPERVISOR,
+    COLUMN_COUNTERS,
+    COLUMN_PORT_ERRORS = COLUMN_COUNTERS + CONNECTION_COUNTER_COUNT,
+    COLUMN_BAD_MODULES,
+    COLUMN_SERIAL,
+    COLUMN_FIRST_ERROR,
+    DEVICE_COLUMN_COUNT,
+};
+
+// Click a header to sort, again to reverse, a third time for devices.ini order.
+constexpr ImGuiTableFlags DEVICE_SORT_FLAGS =
+    ImGuiTableFlags_Sortable | ImGuiTableFlags_SortTristate;
+
+// One column's value for sorting: a number or text. Missing values sort last either way.
+struct SortKey
+{
+    bool valid = false;
+    bool is_text = false;
+    double number = 0.0;
+    std::string text;
+};
+
+// The devices table's sort, kept here because the table gets a new ID as rows arrive (so its
+// columns re-fit) and ImGui's own sort state would reset with it.
+static int device_sort_column = -1;
+static bool device_sort_descending = false;
+
+static void setup_device_column(const char* title, int& column);
+static SortKey device_sort_key(const DeviceReport& report, int column);
+static bool device_less(const DeviceReport* a, const DeviceReport* b);
+static uint64_t device_port_errors(const DeviceReport& report);
+static int device_bad_modules(const DeviceReport& report);
+static SortKey number_key(bool valid, double number);
+static SortKey text_key(const std::string& text);
 static void setup_frozen();
 static void name_cells(const DeviceReport& report, bool problem);
 static void text_cell(const char* text, ImU32 color);
@@ -76,31 +124,41 @@ void tables_draw_devices(const std::vector<const DeviceReport*>& reports,
                          const TableFilter& filter)
 {
     const ThemeColors& colors = theme_colors();
-    int columns = 13 + CONNECTION_COUNTER_COUNT;
-    if (!ImGui::BeginTable("devices", columns, TABLE_FLAGS))
+    if (!ImGui::BeginTable("devices", DEVICE_COLUMN_COUNT, TABLE_FLAGS | DEVICE_SORT_FLAGS))
     {
         return;
     }
     setup_frozen();
-    ImGui::TableSetupColumn("Name");
-    ImGui::TableSetupColumn("IP");
-    ImGui::TableSetupColumn("Result");
-    ImGui::TableSetupColumn("Product");
-    ImGui::TableSetupColumn("Rev");
-    ImGui::TableSetupColumn("Status");
-    ImGui::TableSetupColumn("Ring");
-    ImGui::TableSetupColumn("Ring status");
-    ImGui::TableSetupColumn("Supervisor");
+    int column = 0;
+    setup_device_column("Name", column);
+    setup_device_column("IP", column);
+    setup_device_column("Result", column);
+    setup_device_column("Product", column);
+    setup_device_column("Rev", column);
+    setup_device_column("Status", column);
+    setup_device_column("Ring", column);
+    setup_device_column("Ring status", column);
+    setup_device_column("Supervisor", column);
     for (const char* title : CONNECTION_COUNTER_TITLES)
     {
-        ImGui::TableSetupColumn(title);
+        setup_device_column(title, column);
     }
-    ImGui::TableSetupColumn("Port errors");
-    ImGui::TableSetupColumn("Bad modules");
-    ImGui::TableSetupColumn("Serial");
-    ImGui::TableSetupColumn("First error");
+    setup_device_column("Port errors", column);
+    setup_device_column("Bad modules", column);
+    setup_device_column("Serial", column);
+    setup_device_column("First error", column);
     ImGui::TableHeadersRow();
 
+    ImGuiTableSortSpecs* sort = ImGui::TableGetSortSpecs();
+    if (sort != nullptr)
+    {
+        device_sort_column = sort->SpecsCount > 0 ? sort->Specs[0].ColumnIndex : -1;
+        device_sort_descending =
+            sort->SpecsCount > 0 && sort->Specs[0].SortDirection == ImGuiSortDirection_Descending;
+        sort->SpecsDirty = false;
+    }
+
+    std::vector<const DeviceReport*> rows;
     for (const DeviceReport* report : reports)
     {
         bool problem = probe_has_problem(*report);
@@ -108,8 +166,17 @@ void tables_draw_devices(const std::vector<const DeviceReport*>& reports,
         {
             continue;
         }
+        rows.push_back(report);
+    }
+    if (device_sort_column >= 0)
+    {
+        std::stable_sort(rows.begin(), rows.end(), device_less);
+    }
+
+    for (const DeviceReport* report : rows)
+    {
         ImGui::TableNextRow();
-        name_cells(*report, problem);
+        name_cells(*report, probe_has_problem(*report));
 
         ImGui::TableNextColumn();
         text_cell(probe_result_text(report->result),
@@ -156,23 +223,10 @@ void tables_draw_devices(const std::vector<const DeviceReport*>& reports,
                         CONNECTION_COUNTER_IS_ERROR[i]);
         }
 
-        uint64_t port_errors = 0;
-        for (const EthernetPort& port : report->ports)
-        {
-            port_errors += probe_port_error_total(port);
-        }
-        int bad_modules = 0;
-        for (const ModuleSlot& module : report->modules)
-        {
-            if (!module.identity.valid || probe_identity_faulted(module.identity.status))
-            {
-                bad_modules++;
-            }
-        }
         ImGui::TableNextColumn();
-        number_cell(!report->ports.empty(), port_errors, true);
+        number_cell(!report->ports.empty(), device_port_errors(*report), true);
         ImGui::TableNextColumn();
-        number_cell(!report->modules.empty(), (uint64_t)bad_modules, true);
+        number_cell(!report->modules.empty(), (uint64_t)device_bad_modules(*report), true);
         ImGui::TableNextColumn();
         if (identity.valid)
         {
@@ -320,6 +374,12 @@ void tables_draw_modules(const std::vector<const DeviceReport*>& reports,
     ImGui::EndTable();
 }
 
+void tables_set_device_sort(int column, bool descending)
+{
+    device_sort_column = column >= 0 && column < DEVICE_COLUMN_COUNT ? column : -1;
+    device_sort_descending = descending;
+}
+
 bool tables_text_matches(const DeviceReport& report, const TableFilter& filter)
 {
     if (filter.text.empty())
@@ -329,6 +389,137 @@ bool tables_text_matches(const DeviceReport& report, const TableFilter& filter)
     return contains_ignoring_case(report.name, filter.text) ||
            contains_ignoring_case(report.ip, filter.text) ||
            contains_ignoring_case(report.identity.product_name, filter.text);
+}
+
+// Restores the remembered sort on a freshly created table.
+static void setup_device_column(const char* title, int& column)
+{
+    ImGuiTableColumnFlags flags = 0;
+    if (column == device_sort_column)
+    {
+        flags |= ImGuiTableColumnFlags_DefaultSort;
+        if (device_sort_descending)
+        {
+            flags |= ImGuiTableColumnFlags_PreferSortDescending;
+        }
+    }
+    ImGui::TableSetupColumn(title, flags);
+    column++;
+}
+
+static SortKey device_sort_key(const DeviceReport& report, int column)
+{
+    const Identity& identity = report.identity;
+    const DlrState& dlr = report.dlr;
+    if (column >= COLUMN_COUNTERS && column < COLUMN_PORT_ERRORS)
+    {
+        const ReadValue& counter = report.connections[column - COLUMN_COUNTERS];
+        return number_key(counter.valid, (double)counter.value);
+    }
+
+    uint32_t ip = 0;
+    switch ((DeviceColumn)column)
+    {
+        case COLUMN_NAME:
+            return text_key(report.name);
+        case COLUMN_IP:
+            return number_key(enip_parse_ip(report.ip, ip), (double)ip);
+        case COLUMN_RESULT:
+            return number_key(true, (double)report.result);
+        case COLUMN_PRODUCT:
+            return identity.valid ? text_key(identity.product_name) : SortKey();
+        case COLUMN_REVISION:
+            return number_key(identity.valid,
+                              identity.revision_major * 1000.0 + identity.revision_minor);
+        case COLUMN_STATUS:
+            // Faulted first when descending: fault bits are the high bits of the status word.
+            return number_key(identity.valid,
+                              (probe_identity_faulted(identity.status) ? 65536.0 : 0.0) +
+                                  identity.status);
+        case COLUMN_RING:
+            return number_key(dlr.topology.valid, (double)dlr.topology.value);
+        case COLUMN_RING_STATUS:
+            return number_key(dlr.network_status.valid, (double)dlr.network_status.value);
+        case COLUMN_SUPERVISOR:
+            return number_key(dlr.has_supervisor, (double)dlr.supervisor_ip);
+        case COLUMN_PORT_ERRORS:
+            return number_key(!report.ports.empty(), (double)device_port_errors(report));
+        case COLUMN_BAD_MODULES:
+            return number_key(!report.modules.empty(), (double)device_bad_modules(report));
+        case COLUMN_SERIAL:
+            return number_key(identity.valid, (double)identity.serial);
+        case COLUMN_FIRST_ERROR:
+            return report.error.empty() ? SortKey() : text_key(report.error);
+        case COLUMN_COUNTERS:
+        case DEVICE_COLUMN_COUNT:
+            break;
+    }
+    return SortKey();
+}
+
+static bool device_less(const DeviceReport* a, const DeviceReport* b)
+{
+    SortKey key_a = device_sort_key(*a, device_sort_column);
+    SortKey key_b = device_sort_key(*b, device_sort_column);
+    if (key_a.valid != key_b.valid)
+    {
+        return key_a.valid; // missing values last, whichever way the column sorts
+    }
+    if (!key_a.valid)
+    {
+        return false;
+    }
+
+    int order = 0;
+    if (key_a.is_text)
+    {
+        order = _stricmp(key_a.text.c_str(), key_b.text.c_str());
+    }
+    else
+    {
+        order = key_a.number < key_b.number ? -1 : (key_a.number > key_b.number ? 1 : 0);
+    }
+    return device_sort_descending ? order > 0 : order < 0;
+}
+
+static uint64_t device_port_errors(const DeviceReport& report)
+{
+    uint64_t total = 0;
+    for (const EthernetPort& port : report.ports)
+    {
+        total += probe_port_error_total(port);
+    }
+    return total;
+}
+
+static int device_bad_modules(const DeviceReport& report)
+{
+    int count = 0;
+    for (const ModuleSlot& module : report.modules)
+    {
+        if (!module.identity.valid || probe_identity_faulted(module.identity.status))
+        {
+            count++;
+        }
+    }
+    return count;
+}
+
+static SortKey number_key(bool valid, double number)
+{
+    SortKey key;
+    key.valid = valid;
+    key.number = number;
+    return key;
+}
+
+static SortKey text_key(const std::string& text)
+{
+    SortKey key;
+    key.valid = !text.empty();
+    key.is_text = true;
+    key.text = text;
+    return key;
 }
 
 static void setup_frozen()

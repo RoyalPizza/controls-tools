@@ -5,6 +5,8 @@
 //   enip-scan.exe [--devices <file>] [--refresh]
 //   --devices    the device list (default: devices.ini next to the exe)
 //   --refresh    start a refresh straight away
+//   --sort <column> [--descending]
+//                sort the devices table by that column (0 = Name), as a header click would
 //   --screenshot <out.bmp> [--page devices|ports|modules] [--delay <ms>]
 //                save the window after the delay and quit (for checking the UI)
 #include "enip.hpp"
@@ -320,6 +322,8 @@ static bool read_command_line()
 
     bool ok = true;
     int delay_ms = DEFAULT_SCREENSHOT_DELAY_MS;
+    int sort_column = -1;
+    bool sort_descending = false;
     for (int i = 1; i < count && ok; i++)
     {
         std::string argument;
@@ -334,6 +338,15 @@ static bool read_command_line()
         {
             gui.devices_path = next;
             i++;
+        }
+        else if (argument == "--sort" && has_next)
+        {
+            sort_column = atoi(next.c_str());
+            i++;
+        }
+        else if (argument == "--descending")
+        {
+            sort_descending = true;
         }
         else if (argument == "--screenshot" && has_next)
         {
@@ -359,6 +372,7 @@ static bool read_command_line()
         }
     }
     LocalFree(arguments);
+    tables_set_device_sort(sort_column, sort_descending);
     gui.screenshot_at = GetTickCount64() + (ULONGLONG)delay_ms;
     return ok;
 }
