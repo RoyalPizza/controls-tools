@@ -44,6 +44,9 @@ bool tables_take_reset_request(std::string& ip);
 // Returns true once per ask, with the device's IP.
 bool tables_take_details_request(std::string& ip);
 
+// --log-tooltips: log each time a header tooltip starts showing (for checking the timing).
+void tables_set_log_tooltips(bool on);
+
 // While a refresh runs, the row menu's actions are greyed out.
 void tables_set_busy(bool busy);
 

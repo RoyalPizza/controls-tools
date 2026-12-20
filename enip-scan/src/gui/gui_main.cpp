@@ -54,6 +54,11 @@ constexpr const char* SNAPSHOTS_FOLDER_NAME = "snapshots\\";
 constexpr UINT SCAN_PROGRESS_MESSAGE = WM_APP + 1;
 constexpr UINT DETAILS_MESSAGE = WM_APP + 2;
 constexpr int IDLE_FRAMES_BEFORE_WAIT = 3;
+// After the last input, frames keep coming this long before the loop sleeps: ImGui's timed
+// effects (the header tooltips' hover delay) count frames, and a sleeping loop draws none, so
+// a tooltip would wait for the next mouse twitch.
+constexpr ULONGLONG AWAKE_AFTER_INPUT_MS = 600;
+constexpr UINT_PTR TEST_TIMER_FIRST = 100; // --test-real-sleep: one-shot wake-ups, one per event
 constexpr UINT SWAP_CHAIN_BUFFERS = 2;
 constexpr DWORD OCCLUDED_SLEEP_MS = 50;
 constexpr int DEFAULT_SCREENSHOT_DELAY_MS = 3000;
@@ -127,6 +132,9 @@ struct Gui
     float dpi_scale = 1.0f;
     float new_dpi_scale = 0.0f;
     int idle_frames = 0;
+    ULONGLONG last_input = 0; // tick of the last mouse or keyboard input
+    bool test_real_sleep = false; // tests: sleep as in real use, even with test events pending
+    bool test_timers_set = false;
     bool quit = false;
     HICON icon_big = nullptr;
     HICON icon_small = nullptr;
@@ -279,8 +287,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     // Main loop: messages, then a frame. Sleeps when nothing changes.
     while (!gui.quit)
     {
-        bool screenshot_waiting = !gui.screenshot_path.empty();
-        if (gui.idle_frames >= IDLE_FRAMES_BEFORE_WAIT && !screenshot_waiting)
+        // Pending test events keep the loop awake, unless --test-real-sleep: then it sleeps as in
+        // real use and one-shot timers wake it for each event, like real input would.
+        bool screenshot_waiting = !gui.screenshot_path.empty() && !gui.test_real_sleep;
+        bool settling = GetTickCount64() - gui.last_input < AWAKE_AFTER_INPUT_MS;
+        if (gui.idle_frames >= IDLE_FRAMES_BEFORE_WAIT && !screenshot_waiting && !settling)
         {
             WaitMessage();
         }
@@ -291,6 +302,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
             gui.idle_frames = 0;
+            bool input = (msg.message >= WM_MOUSEFIRST && msg.message <= WM_MOUSELAST) ||
+                         (msg.message >= WM_KEYFIRST && msg.message <= WM_KEYLAST) ||
+                         msg.message == WM_NCMOUSEMOVE || msg.message == WM_MOUSELEAVE;
+            if (input)
+            {
+                gui.last_input = GetTickCount64();
+            }
             if (msg.message == WM_QUIT)
             {
                 gui.quit = true;
@@ -459,6 +477,14 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
             details_view_on_message(gui.details);
             return 0;
 
+        case WM_TIMER:
+            if (wparam >= TEST_TIMER_FIRST)
+            {
+                KillTimer(hwnd, wparam); // one-shot: it only wakes the loop
+                return 0;
+            }
+            break;
+
         case WM_SYSCOMMAND:
             if ((wparam & 0xFFF0) == SC_KEYMENU) // no beep on Alt
             {
@@ -521,6 +547,14 @@ static bool read_command_line()
             click.after_ms = (ULONGLONG)atoi(values[3].c_str());
             gui.test_clicks.push_back(click);
             i += 4;
+        }
+        else if (argument == "--test-real-sleep")
+        {
+            gui.test_real_sleep = true;
+        }
+        else if (argument == "--log-tooltips")
+        {
+            tables_set_log_tooltips(true);
         }
         else if (argument == "--descending")
         {
@@ -793,8 +827,23 @@ static void run_frame()
 {
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
+    // --test-real-sleep: once results show, a one-shot timer per test event and for the
+    // screenshot, so the loop wakes for them and otherwise sleeps.
+    if (gui.test_real_sleep && gui.results_at != 0 && !gui.test_timers_set)
+    {
+        gui.test_timers_set = true;
+        UINT_PTR id = TEST_TIMER_FIRST;
+        for (const TestClick& click : gui.test_clicks)
+        {
+            SetTimer(gui.hwnd, id++, (UINT)click.after_ms, nullptr);
+        }
+        ULONGLONG now = GetTickCount64();
+        UINT until_shot = gui.screenshot_at > now ? (UINT)(gui.screenshot_at - now) : 1;
+        SetTimer(gui.hwnd, id, until_shot, nullptr);
+    }
+
     // --test-click: moved there on one frame, pressed on the next, released on the one after,
-    // as a person's click.
+    // as a person's click. Counts as input, as a real mouse message does.
     for (TestClick& click : gui.test_clicks)
     {
         if (click.done || gui.results_at == 0 ||
@@ -804,6 +853,12 @@ static void run_frame()
         }
         ImGuiIO& io = ImGui::GetIO();
         io.AddMousePosEvent(click.x, click.y);
+        gui.last_input = GetTickCount64();
+        gui.idle_frames = 0;
+        if (click.step == 0)
+        {
+            log_info("test: mouse to %.0f, %.0f", click.x, click.y);
+        }
         if (click.step > 0 && !click.hover_only)
         {
             io.AddMouseButtonEvent(click.button, click.step == 1);

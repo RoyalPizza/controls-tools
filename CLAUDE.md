@@ -64,6 +64,9 @@ assets/         enip-scan.ico
   `--test-click <x> <y> <left|right|hover> <ms>` (repeatable) to drive menus, buttons,
   header sorting and tooltips. The window buttons are Windows' non-client hits: check them
   with WM_NCHITTEST and WM_NCLBUTTONDOWN/UP from outside.
+- Anything timed (tooltips, delays) must also be checked with `--test-real-sleep`: otherwise a
+  pending screenshot keeps the loop awake and hides bugs that only show when the app sleeps
+  between inputs, as in real use. `--log-tooltips` logs when a header tooltip appears.
 - Not Japanese-themed: no kanji, no shippo.
 - Real devices can't be reached from the dev machine. The owner runs it on site and sends
   `enip-scan.log` (with `trace = yes`) when something reads wrong.

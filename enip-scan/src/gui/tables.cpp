@@ -2,6 +2,7 @@
 
 #include "enip.hpp"
 #include "gui/theme.hpp"
+#include "log.hpp"
 #include "table_columns.hpp"
 
 #include "imgui.h"
@@ -42,6 +43,8 @@ static std::string reset_ip;
 static bool details_requested = false;
 static std::string details_ip;
 static bool busy = false;
+static bool log_tooltips = false;
+static int shown_tooltip = -1; // the column whose tooltip showed last frame, for the log
 
 static void setup_columns(TableKind kind, int count);
 static const char* column_name(TableKind kind, int column);
@@ -320,6 +323,11 @@ bool tables_take_reset_request(std::string& ip)
     return true;
 }
 
+void tables_set_log_tooltips(bool on)
+{
+    log_tooltips = on;
+}
+
 void tables_set_busy(bool is_busy)
 {
     busy = is_busy;
@@ -388,6 +396,7 @@ static const char* column_help(TableKind kind, int column)
 // header shows its full name and what the column means.
 static void header_row(TableKind kind, int count)
 {
+    int showing = -1;
     ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
     for (int column = 0; column < count; column++)
     {
@@ -398,9 +407,16 @@ static void header_row(TableKind kind, int count)
         ImGui::PushID(column);
         ImGui::TableHeader(ImGui::TableGetColumnName(column));
         ImGui::PopID();
-        if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+        // A short delay that a slightly moving mouse doesn't restart (the default tooltip
+        // flags also want the mouse to stand still, which a hand on a mouse rarely does).
+        if (!ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
         {
             continue;
+        }
+        showing = column;
+        if (log_tooltips && shown_tooltip != column)
+        {
+            log_info("tooltip shown: %s", column_name(kind, column));
         }
         if (ImGui::BeginTooltip())
         {
@@ -417,6 +433,7 @@ static void header_row(TableKind kind, int count)
             ImGui::EndTooltip();
         }
     }
+    shown_tooltip = showing;
 }
 
 static const Troubleshooting* column_troubleshooting(TableKind kind, int column)
