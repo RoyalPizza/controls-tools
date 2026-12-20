@@ -87,7 +87,7 @@ def rack_mixed():
 def make_devices():
     healthy = {
         "ip": "127.0.0.2",
-        "identity": identity_bytes(1, 12, 0x00A4, 6, 1, 0x0065, 0xC0FFEE02, "1734-AENTR/C"),
+        "identity": identity_bytes(1, 12, 196, 7, 14, 0x0065, 0xC0FFEE02, "1734-AENTR/C Ethernet Adapter"),
         "ports": [
             port(mac="5C88160AA002", label="Port 1",
                  interface=[9100000, 42671, 0, 0, 0, 114, 15200000, 112854, 1, 0, 0]),
@@ -103,7 +103,7 @@ def make_devices():
     faulted_rack[4] = None  # slot 5 doesn't answer through the backplane
     bad_card = {
         "ip": "127.0.0.3",
-        "identity": identity_bytes(1, 12, 0x00A4, 6, 1, 0x0025, 0xC0FFEE03, "1734-AENTR/C"),
+        "identity": identity_bytes(1, 12, 196, 7, 14, 0x0025, 0xC0FFEE03, "1734-AENTR/C Ethernet Adapter"),
         "ports": [port(mac="5C88160AB002", label="Port 1"),
                   port(mac="5C88160AB003", label="Port 2")],
         "dlr": {1: 1, 2: 0, 3: 2, 12: 0x00000082},
@@ -113,7 +113,7 @@ def make_devices():
     }
     bad_cable = {
         "ip": "127.0.0.4",
-        "identity": identity_bytes(1, 12, 0x00A4, 6, 1, 0x0065, 0xC0FFEE04, "1734-AENTR/C"),
+        "identity": identity_bytes(1, 12, 196, 7, 14, 0x0065, 0xC0FFEE04, "1734-AENTR/C Ethernet Adapter"),
         "ports": [port(flags=0x0F & ~0x02, mac="5C88160AC002", label="Port 1"),
                   port(mac="5C88160AC003", label="Port 2",
                        media=[17, 1532, 0, 0, 0, 0, 2, 0, 0, 0, 0, 4])],
@@ -124,7 +124,7 @@ def make_devices():
     }
     drive = {
         "ip": "127.0.0.6",
-        "identity": identity_bytes(46, 2, 0x0501, 3, 4, 0x0065, 0xAB000006, "FENA-21 ACS880"),
+        "identity": identity_bytes(46, 2, 701, 1, 48, 0x0064, 0xAB000006, "ACS880"),
         "ports": [port(mac="00034B000006", label="")],
         "dlr": None,
         "connections": None,

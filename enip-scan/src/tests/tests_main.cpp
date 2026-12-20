@@ -256,7 +256,7 @@ static void test_list_identity()
     }
     cip_put_u16(item, 1);      // vendor: Rockwell
     cip_put_u16(item, 12);     // device type: communications adapter
-    cip_put_u16(item, 0x00A4); // product code
+    cip_put_u16(item, 196);    // product code (1734-AENTR/C)
     item.push_back(6);
     item.push_back(1);
     cip_put_u16(item, 0x0030);
@@ -275,7 +275,7 @@ static void test_list_identity()
     EnipIdentity identity;
     check(enip_parse_list_identity(payload.data(), payload.size(), identity),
           "parse ListIdentity");
-    check(identity.vendor == 1 && identity.product_code == 0x00A4, "ListIdentity numbers");
+    check(identity.vendor == 1 && identity.product_code == 196, "ListIdentity numbers");
     check(identity.revision_major == 6 && identity.revision_minor == 1, "ListIdentity revision");
     check(identity.serial == 0xC0FFEE01, "ListIdentity serial");
     check(identity.product_name == name, "ListIdentity product name");
@@ -313,6 +313,25 @@ static void test_status_text()
           "extended status text");
     check(!probe_identity_faulted(0x0065), "I/O connection in run is fine");
     check(probe_identity_faulted(0x0400), "major recoverable fault");
+
+    // Codes as a real site reported them.
+    Identity adapter;
+    adapter.valid = true;
+    adapter.vendor = 1;
+    adapter.product_code = 196;
+    adapter.product_name = "1734-AENTR/C Ethernet Adapter";
+    check(probe_is_point_adapter(adapter), "AENTR/C by vendor and product code");
+    adapter.product_name = "renamed";
+    check(probe_is_point_adapter(adapter), "AENTR/C by code even with another name");
+    Identity encoder = adapter;
+    encoder.product_code = 20;
+    encoder.product_name = "Safety Encoder 843ES";
+    check(!probe_is_point_adapter(encoder), "843ES encoder is not an adapter");
+    Identity drive = adapter;
+    drive.vendor = 46;
+    drive.product_code = 701;
+    drive.product_name = "1734-AENT lookalike";
+    check(!probe_is_point_adapter(drive), "another vendor's name doesn't count");
 }
 
 static void test_csv()

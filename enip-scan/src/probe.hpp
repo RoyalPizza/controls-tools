@@ -157,7 +157,8 @@ void probe_device(const std::string& name, const std::string& ip, const ProbeSet
 bool probe_clear_port_counters(const std::string& ip, const ProbeSettings& settings,
                                std::string& result);
 
-// True for a 1734-AENT or 1734-AENTR adapter (the only devices whose counters we reset).
+// True for a 1734-AENT or 1734-AENTR adapter (the only devices whose counters we reset): by
+// vendor and product code, or for other series by a Rockwell catalog name starting 1734-AENT.
 bool probe_is_point_adapter(const Identity& identity);
 
 // Column names for the counters, for tables and CSV.

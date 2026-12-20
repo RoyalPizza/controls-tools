@@ -31,6 +31,18 @@ constexpr uint16_t DLR_ACTIVE_SUPERVISOR = 10;
 constexpr uint16_t DLR_CAPABILITY = 12;
 
 constexpr uint16_t CONNECTION_CPU = 11;
+
+// Products by the numbers they report in their Identity (what electronic keying checks), from
+// a real site's devices.csv.
+struct ProductId
+{
+    uint16_t vendor;
+    uint16_t product_code;
+};
+constexpr uint16_t VENDOR_ROCKWELL = 1;
+constexpr ProductId POINT_ADAPTERS[] = {
+    { VENDOR_ROCKWELL, 196 }, // 1734-AENTR/C Ethernet Adapter
+};
 constexpr int EMPTY_SLOTS_TO_STOP = 3;
 
 // Identity status word bits (docs/cip/protocol-ethernet-ip.md 13.1).
@@ -197,7 +209,19 @@ bool probe_clear_port_counters(const std::string& ip, const ProbeSettings& setti
 
 bool probe_is_point_adapter(const Identity& identity)
 {
-    return identity.valid && identity.product_name.rfind("1734-AENT", 0) == 0;
+    if (!identity.valid)
+    {
+        return false;
+    }
+    for (const ProductId& adapter : POINT_ADAPTERS)
+    {
+        if (identity.vendor == adapter.vendor && identity.product_code == adapter.product_code)
+        {
+            return true;
+        }
+    }
+    // Other series of the adapter report other product codes: their catalog name still says.
+    return identity.vendor == VENDOR_ROCKWELL && identity.product_name.rfind("1734-AENT", 0) == 0;
 }
 
 const char* probe_interface_counter_name(InterfaceCounter counter)
