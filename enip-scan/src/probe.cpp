@@ -50,20 +50,20 @@ constexpr uint32_t EXTENDED_FAULTED_CONNECTION = 2;
 constexpr int CONNECTION_FAILURE_COUNTERS[] = { 1, 2, 3, 7 };
 
 constexpr const char* INTERFACE_COUNTER_NAMES[INTERFACE_COUNTER_COUNT] = {
-    "In octets",  "In unicast",  "In non-unicast",  "In discards",  "In errors",
-    "In unknown protocols", "Out octets", "Out unicast", "Out non-unicast", "Out discards",
-    "Out errors",
+    "In Octets",       "In Unicast Packets",  "In Non-Unicast Packets", "In Discards",
+    "In Errors",       "In Unknown Protocols", "Out Octets",           "Out Unicast Packets",
+    "Out Non-Unicast Packets", "Out Discards", "Out Errors",
 };
 
 constexpr const char* MEDIA_COUNTER_NAMES[MEDIA_COUNTER_COUNT] = {
-    "Alignment errors", "FCS errors",       "Single collisions", "Multiple collisions",
-    "SQE test errors",  "Deferred transmissions", "Late collisions", "Excessive collisions",
-    "MAC transmit errors", "Carrier sense errors", "Frame too long", "MAC receive errors",
+    "Alignment Errors",    "FCS Errors",           "Single Collisions",  "Multiple Collisions",
+    "SQE Test Errors",     "Deferred Transmissions", "Late Collisions",  "Excessive Collisions",
+    "MAC Transmit Errors", "Carrier Sense Errors", "Frame Too Long",     "MAC Receive Errors",
 };
 
 constexpr const char* CONNECTION_COUNTER_NAMES[CONNECTION_COUNTER_COUNT] = {
-    "Open requests",  "Open format rejects", "Open resource rejects", "Open other rejects",
-    "Close requests", "Close format rejects", "Close other rejects", "Connection timeouts",
+    "Open Requests",  "Open Format Rejects",  "Open Resource Rejects", "Open Other Rejects",
+    "Close Requests", "Close Format Rejects", "Close Other Rejects",   "Connection Timeouts",
 };
 
 constexpr const char* DLR_STATUS_NAMES[] = {

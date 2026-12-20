@@ -49,37 +49,37 @@ std::string report_devices_csv(const std::vector<DeviceReport>& reports)
 {
     std::string out = UTF8_BOM;
     std::string row;
-    add_text(row, "Read at");
+    add_text(row, "Read At");
     add_text(row, "Name");
     add_text(row, "IP");
     add_text(row, "Result");
     add_text(row, "Problem");
-    add_text(row, "First error");
+    add_text(row, "First Error");
     add_text(row, "Product");
     add_text(row, "Revision");
     add_text(row, "Serial");
     add_text(row, "Vendor");
-    add_text(row, "Product code");
-    add_text(row, "Status word");
+    add_text(row, "Product Code");
+    add_text(row, "Status Word");
     add_text(row, "Status");
-    add_text(row, "Ring topology");
-    add_text(row, "Ring status");
-    add_text(row, "Ring role");
-    add_text(row, "Ring supervisor IP");
-    add_text(row, "Ring supervisor MAC");
-    add_text(row, "Ring faults");
+    add_text(row, "Ring Topology");
+    add_text(row, "Ring Status");
+    add_text(row, "Ring Role");
+    add_text(row, "Ring Supervisor IP");
+    add_text(row, "Ring Supervisor MAC");
+    add_text(row, "Ring Faults");
     for (int i = 0; i < CONNECTION_COUNTER_COUNT; i++)
     {
         add_text(row, probe_connection_counter_name(i));
     }
-    add_text(row, "CPU (raw)");
+    add_text(row, "CPU (Raw Value)");
     add_text(row, "Ports");
-    add_text(row, "Port errors");
+    add_text(row, "Port Errors");
     add_text(row, "Modules");
-    add_text(row, "Modules not answering or faulted");
-    add_text(row, "Read ms");
+    add_text(row, "Modules Not Answering or Faulted");
+    add_text(row, "Read Time (ms)");
     add_text(row, "Requests");
-    add_text(row, "Failed requests");
+    add_text(row, "Failed Requests");
     end_row(row, out);
 
     for (const DeviceReport& report : reports)
@@ -157,13 +157,13 @@ std::string report_ports_csv(const std::vector<DeviceReport>& reports)
 {
     std::string out = UTF8_BOM;
     std::string row;
-    add_text(row, "Read at");
+    add_text(row, "Read At");
     add_text(row, "Name");
     add_text(row, "IP");
     add_text(row, "Port");
     add_text(row, "Label");
     add_text(row, "Link");
-    add_text(row, "Error total");
+    add_text(row, "Error Total");
     add_text(row, "MAC");
     add_text(row, "Flags");
     for (int i = 0; i < INTERFACE_COUNTER_COUNT; i++)
@@ -228,7 +228,7 @@ std::string report_modules_csv(const std::vector<DeviceReport>& reports)
 {
     std::string out = UTF8_BOM;
     std::string row;
-    add_text(row, "Read at");
+    add_text(row, "Read At");
     add_text(row, "Name");
     add_text(row, "IP");
     add_text(row, "Slot");
@@ -236,8 +236,8 @@ std::string report_modules_csv(const std::vector<DeviceReport>& reports)
     add_text(row, "Revision");
     add_text(row, "Serial");
     add_text(row, "Vendor");
-    add_text(row, "Product code");
-    add_text(row, "Status word");
+    add_text(row, "Product Code");
+    add_text(row, "Status Word");
     add_text(row, "Status");
     add_text(row, "Problem");
     add_text(row, "Error");

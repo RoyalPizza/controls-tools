@@ -23,48 +23,44 @@ enum class CounterSource
     MEDIA,
 };
 
-// A ports-table counter column. Error counters come first and are red when not zero.
+// A ports-table counter column. Error counters come first and are red when not zero. Titles
+// are the counters' full names (probe.cpp).
 struct CounterColumn
 {
-    const char* title;
     CounterSource source;
     int index;
     bool is_error;
 };
 
 constexpr CounterColumn PORT_COUNTERS[] = {
-    { "FCS err", CounterSource::MEDIA, (int)MediaCounter::FCS_ERRORS, true },
-    { "Align err", CounterSource::MEDIA, (int)MediaCounter::ALIGNMENT_ERRORS, true },
-    { "In err", CounterSource::INTERFACE, (int)InterfaceCounter::IN_ERRORS, true },
-    { "In discard", CounterSource::INTERFACE, (int)InterfaceCounter::IN_DISCARDS, true },
-    { "Out err", CounterSource::INTERFACE, (int)InterfaceCounter::OUT_ERRORS, true },
-    { "Out discard", CounterSource::INTERFACE, (int)InterfaceCounter::OUT_DISCARDS, true },
-    { "Late coll", CounterSource::MEDIA, (int)MediaCounter::LATE_COLLISIONS, true },
-    { "Excess coll", CounterSource::MEDIA, (int)MediaCounter::EXCESSIVE_COLLISIONS, true },
-    { "Single coll", CounterSource::MEDIA, (int)MediaCounter::SINGLE_COLLISIONS, true },
-    { "Multi coll", CounterSource::MEDIA, (int)MediaCounter::MULTIPLE_COLLISIONS, true },
-    { "MAC tx err", CounterSource::MEDIA, (int)MediaCounter::MAC_TRANSMIT_ERRORS, true },
-    { "MAC rx err", CounterSource::MEDIA, (int)MediaCounter::MAC_RECEIVE_ERRORS, true },
-    { "Carrier err", CounterSource::MEDIA, (int)MediaCounter::CARRIER_SENSE_ERRORS, true },
-    { "Too long", CounterSource::MEDIA, (int)MediaCounter::FRAME_TOO_LONG, true },
-    { "SQE err", CounterSource::MEDIA, (int)MediaCounter::SQE_TEST_ERRORS, true },
-    { "Deferred", CounterSource::MEDIA, (int)MediaCounter::DEFERRED_TRANSMISSIONS, false },
-    { "In unicast", CounterSource::INTERFACE, (int)InterfaceCounter::IN_UNICAST, false },
-    { "In non-uni", CounterSource::INTERFACE, (int)InterfaceCounter::IN_NON_UNICAST, false },
-    { "In unknown", CounterSource::INTERFACE, (int)InterfaceCounter::IN_UNKNOWN_PROTOCOLS, false },
-    { "In octets", CounterSource::INTERFACE, (int)InterfaceCounter::IN_OCTETS, false },
-    { "Out unicast", CounterSource::INTERFACE, (int)InterfaceCounter::OUT_UNICAST, false },
-    { "Out non-uni", CounterSource::INTERFACE, (int)InterfaceCounter::OUT_NON_UNICAST, false },
-    { "Out octets", CounterSource::INTERFACE, (int)InterfaceCounter::OUT_OCTETS, false },
+    { CounterSource::MEDIA, (int)MediaCounter::FCS_ERRORS, true },
+    { CounterSource::MEDIA, (int)MediaCounter::ALIGNMENT_ERRORS, true },
+    { CounterSource::INTERFACE, (int)InterfaceCounter::IN_ERRORS, true },
+    { CounterSource::INTERFACE, (int)InterfaceCounter::IN_DISCARDS, true },
+    { CounterSource::INTERFACE, (int)InterfaceCounter::OUT_ERRORS, true },
+    { CounterSource::INTERFACE, (int)InterfaceCounter::OUT_DISCARDS, true },
+    { CounterSource::MEDIA, (int)MediaCounter::LATE_COLLISIONS, true },
+    { CounterSource::MEDIA, (int)MediaCounter::EXCESSIVE_COLLISIONS, true },
+    { CounterSource::MEDIA, (int)MediaCounter::SINGLE_COLLISIONS, true },
+    { CounterSource::MEDIA, (int)MediaCounter::MULTIPLE_COLLISIONS, true },
+    { CounterSource::MEDIA, (int)MediaCounter::MAC_TRANSMIT_ERRORS, true },
+    { CounterSource::MEDIA, (int)MediaCounter::MAC_RECEIVE_ERRORS, true },
+    { CounterSource::MEDIA, (int)MediaCounter::CARRIER_SENSE_ERRORS, true },
+    { CounterSource::MEDIA, (int)MediaCounter::FRAME_TOO_LONG, true },
+    { CounterSource::MEDIA, (int)MediaCounter::SQE_TEST_ERRORS, true },
+    { CounterSource::MEDIA, (int)MediaCounter::DEFERRED_TRANSMISSIONS, false },
+    { CounterSource::INTERFACE, (int)InterfaceCounter::IN_UNICAST, false },
+    { CounterSource::INTERFACE, (int)InterfaceCounter::IN_NON_UNICAST, false },
+    { CounterSource::INTERFACE, (int)InterfaceCounter::IN_UNKNOWN_PROTOCOLS, false },
+    { CounterSource::INTERFACE, (int)InterfaceCounter::IN_OCTETS, false },
+    { CounterSource::INTERFACE, (int)InterfaceCounter::OUT_UNICAST, false },
+    { CounterSource::INTERFACE, (int)InterfaceCounter::OUT_NON_UNICAST, false },
+    { CounterSource::INTERFACE, (int)InterfaceCounter::OUT_OCTETS, false },
 };
 
 // Connection Manager counters that count failures (see probe.cpp).
 constexpr bool CONNECTION_COUNTER_IS_ERROR[CONNECTION_COUNTER_COUNT] = {
     false, true, true, true, false, false, false, true,
-};
-constexpr const char* CONNECTION_COUNTER_TITLES[CONNECTION_COUNTER_COUNT] = {
-    "Conn opens", "Format rej", "Resource rej", "Other rej",
-    "Closes",     "Close fmt",  "Close other",  "Conn timeouts",
 };
 
 // Click a header to sort, again to reverse, a third time for devices.ini order.
@@ -98,19 +94,19 @@ void tables_draw_devices(const std::vector<const DeviceReport*>& reports,
     setup_device_column("IP", column);
     setup_device_column("Result", column);
     setup_device_column("Product", column);
-    setup_device_column("Rev", column);
+    setup_device_column("Revision", column);
     setup_device_column("Status", column);
-    setup_device_column("Ring", column);
-    setup_device_column("Ring status", column);
-    setup_device_column("Supervisor", column);
-    for (const char* title : CONNECTION_COUNTER_TITLES)
+    setup_device_column("Ring Topology", column);
+    setup_device_column("Ring Status", column);
+    setup_device_column("Ring Supervisor (IP, MAC)", column);
+    for (int i = 0; i < CONNECTION_COUNTER_COUNT; i++)
     {
-        setup_device_column(title, column);
+        setup_device_column(probe_connection_counter_name(i), column);
     }
-    setup_device_column("Port errors", column);
-    setup_device_column("Bad modules", column);
+    setup_device_column("Port Errors", column);
+    setup_device_column("Modules Not Answering or Faulted", column);
     setup_device_column("Serial", column);
-    setup_device_column("First error", column);
+    setup_device_column("First Error", column);
     ImGui::TableHeadersRow();
 
     ImGuiTableSortSpecs* sort = ImGui::TableGetSortSpecs();
@@ -213,10 +209,13 @@ void tables_draw_ports(const std::vector<const DeviceReport*>& reports, const Ta
     ImGui::TableSetupColumn("IP");
     ImGui::TableSetupColumn("Port");
     ImGui::TableSetupColumn("Link");
-    ImGui::TableSetupColumn("Errors");
+    ImGui::TableSetupColumn("Error Total");
     for (const CounterColumn& column : PORT_COUNTERS)
     {
-        ImGui::TableSetupColumn(column.title);
+        ImGui::TableSetupColumn(column.source == CounterSource::MEDIA
+                                    ? probe_media_counter_name((MediaCounter)column.index)
+                                    : probe_interface_counter_name(
+                                          (InterfaceCounter)column.index));
     }
     ImGui::TableSetupColumn("MAC");
     ImGui::TableHeadersRow();
@@ -284,7 +283,7 @@ void tables_draw_modules(const std::vector<const DeviceReport*>& reports,
     ImGui::TableSetupColumn("IP");
     ImGui::TableSetupColumn("Slot");
     ImGui::TableSetupColumn("Product");
-    ImGui::TableSetupColumn("Rev");
+    ImGui::TableSetupColumn("Revision");
     ImGui::TableSetupColumn("Status");
     ImGui::TableSetupColumn("Serial");
     ImGui::TableSetupColumn("Error");

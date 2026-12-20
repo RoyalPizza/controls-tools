@@ -18,6 +18,12 @@ A collection of small Windows tools for controls work. Each tool is a folder wit
 Follow `D:\royal-git\dev-standards`: `principles/principles.md` always, `cpp/cpp.md` for all code
 (read it in full first), `themes/matsuri.md` for the look, `git/git.md` for commits.
 
+## UI text
+- **Full names, never abbreviations**, in column headers, buttons and labels ("Open Other
+  Rejects", not "Other rej"), even when that makes a column wide. Where space truly can't fit
+  the full name, the short form gets a tooltip with the full name.
+- Headers in Title Case, the same in the app and in the CSV (one list of names in the code).
+
 ## Overrides
 - **Windows only.** `build.bat`, no `build.sh`, no platform layer.
 - **No third-party code except Dear ImGui**, a git submodule per tool
