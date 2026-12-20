@@ -1,0 +1,85 @@
+# enip-scan
+
+Reads every EtherNet/IP device in a list **once** when you press **Refresh**, shows what each one
+says about itself, and saves it as CSV. No polling, no live monitoring (that is PLC work).
+Read-only: it only sends Get requests. It uses none of a device's I/O connections.
+
+## Use
+
+1. Put `enip-scan.exe` in its own folder on a PC that can reach the devices.
+2. Run it once. It creates `devices.ini` next to itself.
+3. **Find devices...**: give a range (`10.1.1.1-254` or `10.1.1.0/24`), Search, **Add selected**.
+   Or type `[device]` sections into `devices.ini` (**Edit devices.ini**). Add `name =` so the
+   tables show your names.
+4. **Refresh.** Rows come in as each device answers. Red rows have something wrong.
+5. The CSV files are in `snapshots\<date_time>\` next to the exe (**Open CSV folder**). Every refresh
+   gets its own folder, so you can compare two in Excel.
+
+`enip-scan.log` next to the exe logs every error. With `trace = yes` in `devices.ini` (the default
+for now), it also logs every request and reply in hex.
+
+## What it reads
+
+| Table | From | Shows |
+| --- | --- | --- |
+| Devices | Identity (class 0x01) | Product, firmware, serial, status word (owned, faulted connection, major/minor fault) |
+| Devices | DLR (0x47) | Ring or linear, ring status (normal / ring fault / unexpected loop / partial fault / rapid fault), this node's role, active supervisor IP and MAC |
+| Devices | Connection Manager (0x06) | Open requests, open rejects (format, resource, other), close counts, connection timeouts, CPU (raw) |
+| Ports | Ethernet Link (0xF6), every port | Link, speed, duplex, MAC; in/out errors and discards; FCS, alignment and collision counters; traffic counts |
+| Modules | Identity of each rack slot, through the adapter's backplane | Catalog, firmware, serial, status; a slot that doesn't answer shows the CIP error |
+
+Counters count from the device's power-up (or from the last counter reset on its web page).
+
+What to look for:
+
+- **FCS / alignment errors on one port**: that cable, connector or the device on the other end.
+- **HALF duplex**: a speed/duplex mismatch with whatever is on the other end.
+- **Open other rejects climbing**: the PLC keeps trying a connection that is refused, often a
+  missing, failed or mismatched module. Check the Modules table for that rack.
+- **Connection timeouts**: connections that were up and then dropped.
+- **Ring status not Normal**: the node sees a fault in the ring right now.
+
+## Device list (`devices.ini`)
+
+```ini
+[settings]
+timeout_ms = 1500        ; wait for each reply
+slot_timeout_ms = 1000   ; wait for each module through the backplane
+threads = 8              ; devices read at the same time
+read_modules = yes
+trace = yes
+
+[device]
+name = LINE1_RACK_A
+ip = 10.1.1.20
+slots = 14               ; optional; without it the rack is read until 3 empty slots in a row
+```
+
+## Console tool
+
+`enip-scan-tests.exe` runs the code checks, and has these modes too:
+
+```
+enip-scan-tests.exe --read 10.1.1.20 [--slots 14] [--trace]   one device, printed
+enip-scan-tests.exe --find 10.1.1.1-254                        who answers ListIdentity
+enip-scan-tests.exe --live devices.ini C:\out                  a whole refresh, CSV saved
+```
+
+## Build
+
+`build.bat` (debug) or `build.bat release`. Needs Visual Studio with the C++ workload. Dear ImGui
+is a git submodule (`third-party/imgui`, v1.93.1): after cloning, run
+`git submodule update --init`.
+
+Without hardware: `python -I tools/fake_aentr.py` starts fake devices on 127.0.0.2-6,
+and `python -I tools/fake_aentr.py --print` prints a `devices.ini` for them.
+
+## Not checked on real hardware yet
+
+Everything was tested against the fake devices only. To confirm on site:
+
+- Reading rack slots through the AENTR backplane (port 1, slot n).
+- What the CPU value in the Connection Manager means (shown raw).
+- Which DLR attributes the AENTR answers as a ring node.
+
+Protocol references: ODVA's public EtherNet/IP and CIP overviews (PUB00123, PUB00213), the OpENer stack sources, and Wireshark's ENIP/CIP dissectors (read only, GPL).

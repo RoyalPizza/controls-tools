@@ -1,0 +1,3 @@
+[submodule "enip-scan/third-party/imgui"]
+	path = enip-scan/third-party/imgui
+	url = https://github.com/ocornut/imgui

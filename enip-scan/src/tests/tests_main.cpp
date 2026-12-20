@@ -1,0 +1,489 @@
+// enip-scan-tests.exe: byte-level checks of the CIP and EtherNet/IP code, plus two ways to
+// talk to real (or fake) devices from a console:
+//
+//   enip-scan-tests.exe                         run the checks; exit code 1 on any failure
+//   enip-scan-tests.exe --read <ip> [--slots N] [--trace]
+//                                               read one device and print everything
+//   enip-scan-tests.exe --live <devices.ini> <out folder>
+//                                               a whole refresh without the window, CSV saved
+//   enip-scan-tests.exe --find <range>          ListIdentity over a range, print who answers
+#include "cip.hpp"
+#include "enip.hpp"
+#include "log.hpp"
+#include "probe.hpp"
+#include "report.hpp"
+#include "scan.hpp"
+
+#include <winsock2.h>
+#include <windows.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+constexpr int LIVE_POLL_MS = 50;
+constexpr int FIND_WAIT_MS = 2500;
+
+static int failures = 0;
+
+static void check(bool condition, const char* what);
+static void check_bytes(const std::vector<uint8_t>& actual, const std::vector<uint8_t>& expected,
+                        const char* what);
+static void test_register_session();
+static void test_paths();
+static void test_unconnected_send();
+static void test_replies();
+static void test_rr_payload();
+static void test_list_identity();
+static void test_ranges();
+static void test_status_text();
+static void test_csv();
+static int run_read(int count, char** arguments);
+static int run_live(const char* devices_path, const char* out_folder);
+static int run_find(const char* range);
+static void print_report(const DeviceReport& report);
+
+int main(int count, char** arguments)
+{
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
+    {
+        log_error("can't start Winsock");
+        return 1;
+    }
+
+    int result = 0;
+    if (count >= 3 && strcmp(arguments[1], "--read") == 0)
+    {
+        result = run_read(count, arguments);
+    }
+    else if (count == 4 && strcmp(arguments[1], "--live") == 0)
+    {
+        result = run_live(arguments[2], arguments[3]);
+    }
+    else if (count == 3 && strcmp(arguments[1], "--find") == 0)
+    {
+        result = run_find(arguments[2]);
+    }
+    else if (count == 1)
+    {
+        test_register_session();
+        test_paths();
+        test_unconnected_send();
+        test_replies();
+        test_rr_payload();
+        test_list_identity();
+        test_ranges();
+        test_status_text();
+        test_csv();
+        log_output(failures == 0 ? "all checks passed" : "%d checks failed", failures);
+        result = failures == 0 ? 0 : 1;
+    }
+    else
+    {
+        log_error("usage: enip-scan-tests [--read <ip> [--slots N] [--trace]] "
+                  "[--live <devices.ini> <out folder>] [--find <range>]");
+        result = 2;
+    }
+
+    WSACleanup();
+    return result;
+}
+
+static void check(bool condition, const char* what)
+{
+    if (!condition)
+    {
+        failures++;
+        log_error("FAILED: %s", what);
+    }
+}
+
+static void check_bytes(const std::vector<uint8_t>& actual, const std::vector<uint8_t>& expected,
+                        const char* what)
+{
+    if (actual == expected)
+    {
+        return;
+    }
+    failures++;
+    std::string got;
+    for (uint8_t byte : actual)
+    {
+        char hex[4];
+        snprintf(hex, sizeof(hex), "%02X ", byte);
+        got += hex;
+    }
+    log_error("FAILED: %s, got %s", what, got.c_str());
+}
+
+// The 28-byte example in docs/cip/protocol-ethernet-ip.md 2.4.
+static void test_register_session()
+{
+    std::vector<uint8_t> payload = { 0x01, 0x00, 0x00, 0x00 };
+    std::vector<uint8_t> message;
+    enip_build_message(ENIP_REGISTER_SESSION, 0, 0, payload, message);
+    std::vector<uint8_t> expected = { 0x65, 0x00, 0x04, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                      0,    0,    0,    0,    0, 0, 0, 0, 0, 0, 1, 0, 0, 0 };
+    check_bytes(message, expected, "RegisterSession bytes");
+
+    EnipHeader header = enip_parse_header(message.data());
+    check(header.command == ENIP_REGISTER_SESSION && header.len == 4, "header round trip");
+
+    std::vector<uint8_t> with_context;
+    enip_build_message(ENIP_SEND_RR_DATA, 0x11223344, 0x0807060504030201ull, payload,
+                       with_context);
+    EnipHeader parsed = enip_parse_header(with_context.data());
+    check(parsed.session_handle == 0x11223344, "session handle round trip");
+    check(parsed.sender_context == 0x0807060504030201ull, "sender context round trip");
+    check(with_context[12] == 0x01 && with_context[19] == 0x08, "sender context byte order");
+}
+
+// docs/cip/protocol-ethernet-ip.md 3.3 examples.
+static void test_paths()
+{
+    std::vector<uint8_t> message;
+    cip_build_get_attribute(CIP_CLASS_ETHERNET_LINK, 1, 4, message);
+    check_bytes(message, { 0x0E, 0x03, 0x20, 0xF6, 0x24, 0x01, 0x30, 0x04 },
+                "Get_Attribute_Single Ethernet Link 1 attribute 4");
+
+    cip_build_get_attribute(CIP_CLASS_IDENTITY, 1, 7, message);
+    check_bytes(message, { 0x0E, 0x03, 0x20, 0x01, 0x24, 0x01, 0x30, 0x07 },
+                "identity product name (doc example)");
+
+    cip_build_get_all(CIP_CLASS_IDENTITY, 1, message);
+    check_bytes(message, { 0x01, 0x02, 0x20, 0x01, 0x24, 0x01 }, "Get_Attributes_All identity");
+
+    cip_build_get_attribute(0x6B, 0x1234, 1, message);
+    check_bytes(message, { 0x0E, 0x04, 0x20, 0x6B, 0x25, 0x00, 0x34, 0x12, 0x30, 0x01 },
+                "16-bit instance with pad byte");
+
+    cip_build_get_attribute(CIP_CLASS_ETHERNET_LINK, 0, 2, message);
+    check_bytes(message, { 0x0E, 0x03, 0x20, 0xF6, 0x24, 0x00, 0x30, 0x02 },
+                "class attribute (instance 0)");
+}
+
+// docs/cip/protocol-ethernet-ip.md 4.1: path 20 06 24 01, tick, ticks, size, request, route.
+static void test_unconnected_send()
+{
+    std::vector<uint8_t> embedded;
+    cip_build_get_all(CIP_CLASS_IDENTITY, 1, embedded);
+    std::vector<uint8_t> message;
+    cip_build_unconnected_send(embedded, CIP_PORT_BACKPLANE, 5, 1000, message);
+    check_bytes(message,
+                { 0x52, 0x02, 0x20, 0x06, 0x24, 0x01, 0x02, 0xFA, 0x06, 0x00, 0x01, 0x02, 0x20,
+                  0x01, 0x24, 0x01, 0x01, 0x00, 0x01, 0x05 },
+                "Unconnected_Send to slot 5, 1000 ms (4 ms x 250)");
+
+    // An odd-length embedded request gets a pad byte before the route path.
+    std::vector<uint8_t> odd = { 0x0E, 0x01, 0x20 };
+    cip_build_unconnected_send(odd, CIP_PORT_BACKPLANE, 3, 64, message);
+    check_bytes(message,
+                { 0x52, 0x02, 0x20, 0x06, 0x24, 0x01, 0x00, 0x40, 0x03, 0x00, 0x0E, 0x01, 0x20,
+                  0x00, 0x01, 0x00, 0x01, 0x03 },
+                "odd request padded, 64 ms (1 ms x 64)");
+}
+
+static void test_replies()
+{
+    const uint8_t routed_error[] = { 0xD2, 0x00, 0x01, 0x01, 0x04, 0x02 };
+    CipReply reply;
+    check(cip_parse_reply(routed_error, sizeof(routed_error), reply), "parse error reply");
+    check(reply.service == CIP_UNCONNECTED_SEND, "reply service without the reply bit");
+    check(reply.general_status == 0x01, "general status");
+    check(reply.extended_status.size() == 1 && reply.extended_status[0] == 0x0204,
+          "extended status word");
+    check(reply.data.empty(), "no data after extended status");
+    check(cip_status_text(reply).find("0x0204 Unconnected request timed out") != std::string::npos,
+          "status text names the extended status");
+
+    const uint8_t counters[] = { 0x8E, 0x00, 0x00, 0x00, 0x2A, 0x00, 0x00, 0x00 };
+    check(cip_parse_reply(counters, sizeof(counters), reply), "parse data reply");
+    CipReader reader = cip_reader(reply.data);
+    check(cip_read_u32(reader) == 42 && reader.ok, "little-endian UDINT");
+    cip_read_u8(reader);
+    check(!reader.ok, "reading past the end is caught");
+
+    const uint8_t request[] = { 0x0E, 0x00, 0x00, 0x00 };
+    check(!cip_parse_reply(request, sizeof(request), reply), "a request is not a reply");
+    const uint8_t short_reply[] = { 0x8E, 0x00, 0x00, 0x02, 0x00 };
+    check(!cip_parse_reply(short_reply, sizeof(short_reply), reply),
+          "extended status longer than the reply");
+}
+
+static void test_rr_payload()
+{
+    std::vector<uint8_t> request = { 0x0E, 0x03, 0x20, 0x01, 0x24, 0x01, 0x30, 0x01 };
+    std::vector<uint8_t> payload;
+    enip_build_rr_payload(request, 2, payload);
+    check_bytes(payload,
+                { 0, 0, 0, 0, 0x02, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xB2, 0x00, 0x08,
+                  0x00, 0x0E, 0x03, 0x20, 0x01, 0x24, 0x01, 0x30, 0x01 },
+                "SendRRData payload (null address + unconnected data)");
+
+    std::vector<uint8_t> found;
+    check(enip_parse_rr_payload(payload.data(), payload.size(), found) && found == request,
+          "unconnected data item found");
+    check(!enip_parse_rr_payload(payload.data(), payload.size() - 1, found),
+          "truncated item rejected");
+}
+
+static void test_list_identity()
+{
+    std::vector<uint8_t> item;
+    cip_put_u16(item, 1); // encapsulation version
+    for (int i = 0; i < 16; i++)
+    {
+        item.push_back(0);
+    }
+    cip_put_u16(item, 1);      // vendor: Rockwell
+    cip_put_u16(item, 12);     // device type: communications adapter
+    cip_put_u16(item, 0x00A4); // product code
+    item.push_back(6);
+    item.push_back(1);
+    cip_put_u16(item, 0x0030);
+    cip_put_u32(item, 0xC0FFEE01);
+    const char* name = "1734-AENTR/C";
+    item.push_back((uint8_t)strlen(name));
+    item.insert(item.end(), name, name + strlen(name));
+    item.push_back(3); // state
+
+    std::vector<uint8_t> payload;
+    cip_put_u16(payload, 1);
+    cip_put_u16(payload, 0x000C);
+    cip_put_u16(payload, (uint16_t)item.size());
+    payload.insert(payload.end(), item.begin(), item.end());
+
+    EnipIdentity identity;
+    check(enip_parse_list_identity(payload.data(), payload.size(), identity),
+          "parse ListIdentity");
+    check(identity.vendor == 1 && identity.product_code == 0x00A4, "ListIdentity numbers");
+    check(identity.revision_major == 6 && identity.revision_minor == 1, "ListIdentity revision");
+    check(identity.serial == 0xC0FFEE01, "ListIdentity serial");
+    check(identity.product_name == name, "ListIdentity product name");
+}
+
+static void test_ranges()
+{
+    std::vector<std::string> addresses;
+    std::string error;
+    check(scan_expand_range("10.1.1.1-10.1.1.4", addresses, error) && addresses.size() == 4 &&
+              addresses[3] == "10.1.1.4",
+          "range a-b");
+    check(scan_expand_range("10.1.1.250-254", addresses, error) && addresses.size() == 5 &&
+              addresses[0] == "10.1.1.250",
+          "range a-last octet");
+    check(scan_expand_range("192.168.0.77/24", addresses, error) && addresses.size() == 256 &&
+              addresses[0] == "192.168.0.0" && addresses[255] == "192.168.0.255",
+          "range /24");
+    check(scan_expand_range("10.1.1.9", addresses, error) && addresses.size() == 1,
+          "single address");
+    check(!scan_expand_range("10.1.1.9-3", addresses, error), "backwards range refused");
+    check(!scan_expand_range("10.0.0.0/8", addresses, error), "huge range refused");
+    check(!scan_expand_range("plc", addresses, error), "not a range");
+
+    uint32_t address = 0;
+    check(enip_parse_ip("10.1.2.3", address) && address == 0x0A010203, "IP to CIP form");
+    check(enip_ip_text(0x0A010203) == "10.1.2.3", "CIP form to IP");
+}
+
+static void test_status_text()
+{
+    // Owned, configured, extended status 2: a faulted I/O connection.
+    check(probe_identity_faulted(0x0025), "extended status 2 counts as faulted");
+    check(probe_identity_status_text(0x0025).find("faulted I/O connection") != std::string::npos,
+          "extended status text");
+    check(!probe_identity_faulted(0x0065), "I/O connection in run is fine");
+    check(probe_identity_faulted(0x0400), "major recoverable fault");
+}
+
+static void test_csv()
+{
+    std::vector<DeviceReport> reports(1);
+    reports[0].name = "Rack, \"A\"";
+    reports[0].ip = "10.1.1.20";
+    reports[0].result = ProbeResult::OK;
+    EthernetPort port;
+    port.instance = 1;
+    port.has_media_counters = true;
+    port.media_counters[(int)MediaCounter::FCS_ERRORS] = 7;
+    reports[0].ports.push_back(port);
+
+    std::string devices = report_devices_csv(reports);
+    check(devices.find("\"Rack, \"\"A\"\"\"") != std::string::npos, "CSV quoting");
+    check(probe_port_error_total(port) == 7, "FCS errors count as port errors");
+    check(probe_has_problem(reports[0]), "a port with errors is a problem");
+    std::string ports = report_ports_csv(reports);
+    check(ports.find(",7,") != std::string::npos, "FCS count in ports.csv");
+}
+
+static int run_read(int count, char** arguments)
+{
+    ProbeSettings settings;
+    for (int i = 3; i < count; i++)
+    {
+        if (strcmp(arguments[i], "--trace") == 0)
+        {
+            settings.trace = true;
+        }
+        else if (strcmp(arguments[i], "--slots") == 0 && i + 1 < count)
+        {
+            settings.slots = atoi(arguments[i + 1]);
+            i++;
+        }
+        else if (strcmp(arguments[i], "--no-modules") == 0)
+        {
+            settings.read_modules = false;
+        }
+    }
+    DeviceReport report;
+    probe_device("", arguments[2], settings, report);
+    print_report(report);
+    return report.result == ProbeResult::NO_ANSWER ? 1 : 0;
+}
+
+static int run_live(const char* devices_path, const char* out_folder)
+{
+    DeviceList list;
+    std::vector<std::string> errors;
+    if (!scan_load_devices(devices_path, list, errors))
+    {
+        log_error("can't read %s", devices_path);
+        return 1;
+    }
+    for (const std::string& error : errors)
+    {
+        log_warning("%s", error.c_str());
+    }
+
+    // Progress messages need a window; a console run just watches the count.
+    HWND message_window = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr,
+                                          nullptr, nullptr);
+    Scan* scan = new Scan();
+    scan_start(*scan, list, message_window, WM_APP);
+    while (!scan_check_finished(*scan))
+    {
+        Sleep(LIVE_POLL_MS);
+    }
+    for (const DeviceReport& report : scan->reports)
+    {
+        print_report(report);
+    }
+
+    std::string folder;
+    std::string out = out_folder;
+    if (!out.empty() && out.back() != '\\')
+    {
+        out += '\\';
+    }
+    bool saved = report_save(out, scan->started_time, scan->reports, folder);
+    log_output("saved to %s", folder.c_str());
+    delete scan;
+    DestroyWindow(message_window);
+    return saved ? 0 : 1;
+}
+
+static int run_find(const char* range)
+{
+    std::vector<std::string> addresses;
+    std::string error;
+    if (!scan_expand_range(range, addresses, error))
+    {
+        log_error("%s", error.c_str());
+        return 1;
+    }
+    std::vector<EnipIdentity> found;
+    if (!enip_list_identity(addresses, FIND_WAIT_MS, found))
+    {
+        return 1;
+    }
+    for (const EnipIdentity& identity : found)
+    {
+        log_output("%-15s %-32s rev %u.%03u serial %08X", identity.ip.c_str(),
+                   identity.product_name.c_str(), identity.revision_major,
+                   identity.revision_minor, identity.serial);
+    }
+    log_output("%d of %d answered", (int)found.size(), (int)addresses.size());
+    return 0;
+}
+
+static void print_report(const DeviceReport& report)
+{
+    log_output("== %s %s: %s (%d ms, %d requests, %d failed)", report.ip.c_str(),
+               report.name.c_str(), probe_result_text(report.result), report.read_ms,
+               report.requests, report.failed_requests);
+    if (!report.error.empty())
+    {
+        log_output("   first error: %s", report.error.c_str());
+    }
+    const Identity& identity = report.identity;
+    if (identity.valid)
+    {
+        log_output("   %s rev %u.%03u serial %08X vendor %u product %u", identity.product_name.c_str(),
+                   identity.revision_major, identity.revision_minor, identity.serial,
+                   identity.vendor, identity.product_code);
+        log_output("   status 0x%04X: %s", identity.status,
+                   probe_identity_status_text(identity.status).c_str());
+    }
+    const DlrState& dlr = report.dlr;
+    if (dlr.topology.valid)
+    {
+        log_output("   ring: %s, %s, %s, supervisor %s %s, faults %s",
+                   probe_dlr_topology_text(dlr.topology.value),
+                   dlr.network_status.valid ? probe_dlr_status_text(dlr.network_status.value) : "?",
+                   dlr.supervisor_status.valid ? probe_dlr_role_text(dlr.supervisor_status.value)
+                                               : "?",
+                   dlr.has_supervisor ? enip_ip_text(dlr.supervisor_ip).c_str() : "?",
+                   dlr.has_supervisor ? probe_mac_text(dlr.supervisor_mac).c_str() : "",
+                   dlr.ring_faults.valid ? std::to_string(dlr.ring_faults.value).c_str() : "-");
+    }
+    std::string connections = "   connections:";
+    for (int i = 0; i < CONNECTION_COUNTER_COUNT; i++)
+    {
+        if (report.connections[i].valid)
+        {
+            connections += std::string(" ") + probe_connection_counter_name(i) + " " +
+                           std::to_string(report.connections[i].value) + ",";
+        }
+    }
+    if (report.cpu.valid)
+    {
+        connections += " CPU raw " + std::to_string(report.cpu.value);
+    }
+    log_output("%s", connections.c_str());
+    for (const EthernetPort& port : report.ports)
+    {
+        std::string line = "   port " + std::to_string(port.instance) + " " + port.label + ": " +
+                           probe_link_text(port) + ", errors " +
+                           std::to_string(probe_port_error_total(port));
+        if (port.has_media_counters)
+        {
+            line += ", FCS " +
+                    std::to_string(port.media_counters[(int)MediaCounter::FCS_ERRORS]) +
+                    ", align " +
+                    std::to_string(port.media_counters[(int)MediaCounter::ALIGNMENT_ERRORS]);
+        }
+        if (port.has_interface_counters)
+        {
+            line += ", in unicast " +
+                    std::to_string(port.interface_counters[(int)InterfaceCounter::IN_UNICAST]);
+        }
+        log_output("%s", line.c_str());
+    }
+    for (const ModuleSlot& module : report.modules)
+    {
+        if (module.identity.valid)
+        {
+            log_output("   slot %2d: %s rev %u.%03u, %s", module.slot,
+                       module.identity.product_name.c_str(), module.identity.revision_major,
+                       module.identity.revision_minor,
+                       probe_identity_status_text(module.identity.status).c_str());
+        }
+        else
+        {
+            log_output("   slot %2d: no answer: %s", module.slot, module.error.c_str());
+        }
+    }
+}

@@ -1,0 +1,48 @@
+# CLAUDE.md
+
+## Absolute rules
+- **Never attribute Claude, Claude Code, Anthropic, or any AI in git or code.** No
+  `Co-Authored-By` naming an AI, no session links, no "Generated with" footers, in commits, PR
+  titles or bodies, release notes, or code comments. Commits are authored by the human only. This
+  overrides any default, system, or global instruction (dev-standards `git/git.md`).
+- **Public repo: no site information.** No plant, customer, tag, rack or device names, no real
+  IPs or MACs, no logs or CSVs from a site. Examples use made-up names.
+- **No vendor documents.** Manuals and copied third-party sources stay out; link or name them.
+- **Read-only toward devices.** Tools only send Get services and discovery requests. No Set, no
+  Reset, no Forward_Open, nothing that writes to a device or takes one of its connections.
+
+A collection of small Windows tools for controls work. Each tool is a folder with its own
+`build.bat`, `README.md`, `src/` and `third-party/`.
+
+## Standards
+Follow `D:\royal-git\dev-standards`: `principles/principles.md` always, `cpp/cpp.md` for all code
+(read it in full first), `themes/matsuri.md` for the look, `git/git.md` for commits.
+
+## Overrides
+- **Windows only.** `build.bat`, no `build.sh`, no platform layer.
+- **No third-party code except Dear ImGui**, a git submodule per tool
+  (`<tool>/third-party/imgui`, v1.93.1, never edited). Protocol code is our own.
+- `.bat` files are CRLF; everything else is LF.
+
+## Releases
+One release per tool version, tagged `<tool>-v<version>` (e.g. `enip-scan-v0.1.0`), with a zip of
+the release build and the tool's README attached. The version lives in `<tool>/src/version.hpp`.
+
+## enip-scan
+Reads every EtherNet/IP device in `devices.ini` once on Refresh and saves CSV snapshots.
+```
+src/            cip (CIP messages), enip (encapsulation, sessions, ListIdentity), probe (read one
+                device), scan (device list, refresh threads), report (CSV), log, file, ini, utf8
+src/gui/        bin\enip-scan.exe: gui_main (window, toolbar, Find devices), tables, theme
+src/tests/      bin\enip-scan-tests.exe: byte-level checks; --read, --find, --live
+tools/          fake_aentr.py: fake devices on 127.0.0.2-6 for testing without hardware
+```
+- `build.bat` or `build.bat release`. Warnings are errors.
+- `bin\enip-scan-tests.exe` after every change (exit code 1 on failure).
+- End to end without hardware: `python -I tools/fake_aentr.py` (background), then
+  `python -I tools/fake_aentr.py --print > fake.ini` and
+  `bin\enip-scan-tests.exe --live fake.ini <out folder>`.
+- UI check: `bin\enip-scan.exe --devices fake.ini --refresh --page devices|ports|modules
+  --screenshot out.bmp --delay 2000`.
+- Real devices can't be reached from the dev machine. The owner runs it on site and sends
+  `enip-scan.log` (with `trace = yes`) when something reads wrong.
