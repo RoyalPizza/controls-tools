@@ -73,6 +73,10 @@ set IMGUI=third-party\imgui\imgui.cpp third-party\imgui\imgui_draw.cpp third-par
 set IMGUI_OBJ=obj\imgui.obj obj\imgui_draw.obj obj\imgui_tables.obj obj\imgui_widgets.obj obj\imgui_impl_win32.obj obj\imgui_impl_dx11.obj
 set LIBS=ws2_32.lib user32.lib
 
+rem Icon, version info and manifest. Paths in the .rc are from this folder.
+rc /nologo /I src /fo obj\app.res src\gui\app.rc
+if errorlevel 1 exit /b 1
+
 cl /c %OURS% %SHARED% %TESTS%
 if errorlevel 1 exit /b 1
 cl /c %OURS% %IMGUI_INCLUDE% %GUI%
@@ -83,7 +87,7 @@ if errorlevel 1 exit /b 1
 
 link %LINK_FLAGS% /SUBSYSTEM:CONSOLE /OUT:bin\enip-scan-tests.exe %SHARED_OBJ% %TESTS_OBJ% %LIBS%
 if errorlevel 1 exit /b 1
-link %LINK_FLAGS% /SUBSYSTEM:WINDOWS /OUT:bin\enip-scan.exe %SHARED_OBJ% %GUI_OBJ% %IMGUI_OBJ% %LIBS% gdi32.lib shell32.lib d3d11.lib dxgi.lib d3dcompiler.lib dwmapi.lib
+link %LINK_FLAGS% /SUBSYSTEM:WINDOWS /MANIFEST:NO /OUT:bin\enip-scan.exe %SHARED_OBJ% %GUI_OBJ% %IMGUI_OBJ% obj\app.res %LIBS% gdi32.lib shell32.lib d3d11.lib dxgi.lib d3dcompiler.lib dwmapi.lib
 if errorlevel 1 exit /b 1
 exit /b 0
 

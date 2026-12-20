@@ -2,8 +2,9 @@
 
 #include "imgui.h"
 
-// The Matsuri look (dev-standards themes/matsuri.md): navy, warm cream text, a vermilion
-// accent, the shippo pattern behind the content. Plus the status colours this app needs.
+// Matsuri's colours (dev-standards themes/matsuri.md): navy, warm cream text, a vermilion
+// accent, a faint network grid behind the content (not Matsuri's Japanese shippo: this tool
+// isn't Japanese-themed). Plus the status colours this app needs.
 
 struct ThemeColors
 {
@@ -30,8 +31,5 @@ void theme_apply(float dpi_scale);
 
 const ThemeColors& theme_colors();
 
-// The Japanese name drawn in the title row.
-const char* theme_title();
-
-// Draws the shippo pattern into the rectangle (screen pixels), anchored to its top-left corner.
+// Draws the network grid into the rectangle (screen pixels), anchored to its top-left corner.
 void theme_draw_pattern(ImDrawList* draw, ImVec2 min, ImVec2 max, float dpi_scale);

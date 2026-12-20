@@ -41,13 +41,15 @@ constexpr uint8_t HOVER_ALPHA = 30;
 constexpr float MODAL_DIM = 0.35f;
 constexpr float SCROLLBAR_GRAB_MIX = 0.3f; // from the border colour toward disabled text
 
-// Shippo, in pixels at 100%: ring spacing (and radius), dot radius, line width.
-constexpr float SHIPPO_STEP = 30.0f;
-constexpr float SHIPPO_DOT = 2.5f;
-constexpr float SHIPPO_LINE = 1.5f;
-
-// 診断 (shindan): a diagnosis.
-constexpr const char* TITLE = "診断";
+// The network grid, in pixels at 100%: node spacing, node radius, link width. Every fifth
+// node is a gold "device", the rest plain junctions.
+constexpr float GRID_STEP = 36.0f;
+constexpr float GRID_NODE = 1.8f;
+constexpr float GRID_DEVICE = 2.6f;
+constexpr float GRID_LINE = 1.0f;
+constexpr int GRID_DEVICE_EVERY = 7;
+constexpr uint8_t GRID_LINE_ALPHA = 70;    // of the pattern colour, over the window colour
+constexpr uint8_t GRID_DEVICE_ALPHA = 110; // the gold devices, kept dim
 
 static ThemeColors colors;
 
@@ -164,35 +166,37 @@ const ThemeColors& theme_colors()
     return colors;
 }
 
-const char* theme_title()
-{
-    return TITLE;
-}
-
-// Shippo (seven treasures): rings on every other grid point, each passing through its
-// neighbours' centres so they interlock, and a gold dot in the middle of each petal.
+// Nodes on a square grid joined by thin links, like a network map, with a gold device now and
+// then. Faint, so it never fights the tables.
 void theme_draw_pattern(ImDrawList* draw, ImVec2 min, ImVec2 max, float dpi_scale)
 {
-    float step = SHIPPO_STEP * dpi_scale;
+    float step = GRID_STEP * dpi_scale;
     int columns = (int)((max.x - min.x) / step) + 2;
     int rows = (int)((max.y - min.y) / step) + 2;
-    float line = SHIPPO_LINE * dpi_scale;
-    ImU32 ring = rgb_u32(PATTERN_COLOR);
-    ImU32 dot = rgb_u32(PATTERN_ACCENT);
+    float line = GRID_LINE * dpi_scale;
+    ImU32 link = (rgb_u32(PATTERN_COLOR) & ~IM_COL32_A_MASK) |
+                 ((ImU32)GRID_LINE_ALPHA << IM_COL32_A_SHIFT);
+    ImU32 device = (rgb_u32(PATTERN_ACCENT) & ~IM_COL32_A_MASK) |
+                   ((ImU32)GRID_DEVICE_ALPHA << IM_COL32_A_SHIFT);
     draw->PushClipRect(min, max, true);
-    for (int j = -1; j <= rows; j++)
+    for (int j = 0; j <= rows; j++)
     {
-        for (int i = -1; i <= columns; i++)
+        float y = min.y + (float)j * step;
+        draw->AddLine(ImVec2(min.x, y), ImVec2(max.x, y), link, line);
+    }
+    for (int i = 0; i <= columns; i++)
+    {
+        float x = min.x + (float)i * step;
+        draw->AddLine(ImVec2(x, min.y), ImVec2(x, max.y), link, line);
+    }
+    for (int j = 0; j <= rows; j++)
+    {
+        for (int i = 0; i <= columns; i++)
         {
             ImVec2 center(min.x + (float)i * step, min.y + (float)j * step);
-            if ((i + j) % 2 == 0)
-            {
-                draw->AddCircle(center, step, ring, 0, line);
-            }
-            else
-            {
-                draw->AddCircleFilled(center, SHIPPO_DOT * dpi_scale, dot);
-            }
+            bool is_device = (i * 3 + j * 5) % GRID_DEVICE_EVERY == 0;
+            draw->AddCircleFilled(center, (is_device ? GRID_DEVICE : GRID_NODE) * dpi_scale,
+                                  is_device ? device : link);
         }
     }
     draw->PopClipRect();

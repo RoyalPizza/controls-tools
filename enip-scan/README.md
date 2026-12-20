@@ -10,10 +10,10 @@ changes configuration.
 
 1. Put `enip-scan.exe` in its own folder on a PC that can reach the devices.
 2. Run it once. It creates `devices.ini` next to itself.
-3. **Find devices...**: give a range (`10.1.1.1-254` or `10.1.1.0/24`), Search, **Add selected**.
+3. **Find Devices...**: give a range (`10.1.1.1-254` or `10.1.1.0/24`), Search, **Add selected**.
    Or type `[device]` sections into `devices.ini` (**Edit devices.ini**). Add `name =` so the
    tables show your names.
-4. **Refresh.** A progress bar shows while it reads; the tables appear when it is done. Red rows have something wrong. Click any
+4. **Refresh** (or F5). A progress bar shows while it reads; the tables appear when it is done. Red rows have something wrong. Click any
    column header, in any table, to sort by it; click again to reverse, a third time for the
    original order. Hover a header for what the column means and what to look for.
 5. Refresh again any time: the tables stay on screen (with your sort) and only the numbers

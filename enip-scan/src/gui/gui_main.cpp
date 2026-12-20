@@ -26,12 +26,15 @@
 #include "imgui.h"
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_win32.h"
+#include "imgui_internal.h" // the menu bar's top offset
 
 #include <winsock2.h>
 #include <windows.h>
 #include <d3d11.h>
 #include <shellapi.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -56,7 +59,29 @@ constexpr int FIND_WAIT_MS = 2500;
 constexpr size_t RANGE_BUFFER_SIZE = 128;
 constexpr size_t FILTER_BUFFER_SIZE = 128;
 constexpr const char* SEGOE_FONT = "segoeui.ttf";
-constexpr const char* JAPANESE_FONT = "YuGothR.ttc";
+constexpr int RESOURCE_APP_ICON = 1; // app.rc
+
+// The title row, drawn by us over where Windows' title bar was (as Hanko does).
+constexpr float WINDOW_BUTTON_WIDTH = 46.0f; // like Windows' caption buttons, at 100%
+constexpr float TOP_RESIZE_BAND = 4.0f;      // pixels at the top that resize, at 100%
+constexpr float TITLE_TOP_PADDING = 3.0f;    // above the menus, at 100%
+constexpr float MIN_WINDOW_HEIGHT = 400.0f;  // at 100%
+constexpr float WINDOW_GLYPH_SIZE = 10.0f;   // the window buttons' glyphs, at 100%
+constexpr float WINDOW_RESTORE_SHIFT = 0.4f; // restore: offset of the back square, of half
+constexpr ImU32 CLOSE_BUTTON_HOVER = IM_COL32(196, 43, 28, 255);
+constexpr ImU32 WINDOW_BUTTON_HOVER = IM_COL32(255, 255, 255, 30);
+
+// The logo (same geometry as tools/make_icon.py, which draws the exe's icon): a teal ring of
+// six cream nodes, one vermilion (the fault the tool finds). Sizes are of the logo's box.
+constexpr float LOGO_RING_RADIUS = 0.30f;
+constexpr float LOGO_RING_WIDTH = 0.075f;
+constexpr float LOGO_NODE_RADIUS = 0.095f;
+constexpr int LOGO_NODE_COUNT = 6;
+constexpr int LOGO_FAULT_NODE = 1; // clockwise from the top
+constexpr ImU32 LOGO_RING = IM_COL32(0x35, 0xC9, 0xC9, 255);
+constexpr ImU32 LOGO_NODE = IM_COL32(0xF6, 0xEE, 0xDF, 255);
+constexpr ImU32 LOGO_FAULT = IM_COL32(0xFF, 0x5A, 0x3C, 255);
+constexpr float LOGO_PI = 3.14159265f;
 
 enum class Page
 {
@@ -73,7 +98,8 @@ struct TestClick
     int button = 0; // ImGuiMouseButton
     bool hover_only = false;
     ULONGLONG after_ms = 0;
-    bool pressed = false;
+    int step = 0; // 0 move there, 1 press, 2 release: a real mouse is over an item before it
+                  // presses, and ImGui only presses what was hovered the frame before
     bool done = false;
 };
 
@@ -100,6 +126,18 @@ struct Gui
     float new_dpi_scale = 0.0f;
     int idle_frames = 0;
     bool quit = false;
+    HICON icon_big = nullptr;
+    HICON icon_small = nullptr;
+
+    // The title row in client pixels as of the last frame, for WM_NCHITTEST.
+    float title_height = 0.0f;
+    float title_menus_top = 0.0f;
+    float title_menus_end = 0.0f;
+    float title_buttons_start = 0.0f;
+    float title_button_width = 0.0f;
+    WPARAM hovered_button = 0;
+    WPARAM pressed_button = 0;
+    bool show_about = false;
 
     std::string app_folder; // the exe's folder: devices.ini, the log and snapshots live here
     std::string devices_path;
@@ -155,6 +193,16 @@ static void draw_reset_all_window();
 static void on_scan_progress();
 static void collect_shown();
 static void run_frame();
+static void draw_menu();
+static void draw_logo(ImDrawList* draw, ImVec2 center, float size);
+static void draw_title();
+static void draw_window_buttons();
+static void draw_about();
+static bool is_window_button(WPARAM hit);
+static void press_window_button(WPARAM hit);
+static LRESULT calculate_client_area(HWND hwnd, WPARAM wparam, LPARAM lparam);
+static LRESULT title_hit_test(HWND hwnd, LPARAM lparam);
+static void set_window_icons(UINT dpi);
 static void draw_toolbar();
 static void draw_page_tabs();
 static void draw_page();
@@ -195,7 +243,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     window_class.lpfnWndProc = window_proc;
     window_class.hInstance = instance;
     window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    window_class.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
+    window_class.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(RESOURCE_APP_ICON));
     window_class.lpszClassName = WINDOW_CLASS;
     RegisterClassExW(&window_class);
     gui.hwnd =
@@ -210,6 +258,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
         WSACleanup();
         return 1;
     }
+    set_window_icons(GetDpiForWindow(gui.hwnd));
+    // The frame changes (WM_NCCALCSIZE drops the title bar): recalculated before showing.
+    SetWindowPos(gui.hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     ShowWindow(gui.hwnd, show);
     UpdateWindow(gui.hwnd);
 
@@ -283,6 +335,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     destroy_device();
     DestroyWindow(gui.hwnd);
     UnregisterClassW(WINDOW_CLASS, instance);
+    if (gui.icon_big != nullptr)
+    {
+        DestroyIcon(gui.icon_big);
+    }
+    if (gui.icon_small != nullptr)
+    {
+        DestroyIcon(gui.icon_small);
+    }
     WSACleanup();
     log_info("exiting");
     log_close_file();
@@ -298,6 +358,67 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
 
     switch (msg)
     {
+        case WM_NCCALCSIZE:
+            return calculate_client_area(hwnd, wparam, lparam);
+
+        case WM_NCHITTEST:
+            return title_hit_test(hwnd, lparam);
+
+        // The window buttons' mouse messages are non-client ones: hover and click are handled
+        // here (left to DefWindowProc, it would draw old-style buttons over ours).
+        case WM_NCMOUSEMOVE:
+        {
+            gui.hovered_button = is_window_button(wparam) ? wparam : 0;
+            if (gui.pressed_button != gui.hovered_button)
+            {
+                gui.pressed_button = 0;
+            }
+            TRACKMOUSEEVENT track = { sizeof(track), TME_LEAVE | TME_NONCLIENT, hwnd, 0 };
+            TrackMouseEvent(&track);
+            break;
+        }
+
+        case WM_NCMOUSELEAVE:
+        case WM_MOUSEMOVE:
+            gui.hovered_button = 0;
+            gui.pressed_button = 0;
+            break;
+
+        case WM_NCLBUTTONDOWN:
+        case WM_NCLBUTTONDBLCLK:
+            if (is_window_button(wparam))
+            {
+                gui.pressed_button = wparam;
+                return 0;
+            }
+            break;
+
+        case WM_NCLBUTTONUP:
+            if (is_window_button(wparam))
+            {
+                if (gui.pressed_button == wparam)
+                {
+                    press_window_button(wparam);
+                }
+                gui.pressed_button = 0;
+                return 0;
+            }
+            break;
+
+        case WM_GETMINMAXINFO:
+        {
+            // Wide enough for the menus and the window buttons side by side.
+            MINMAXINFO* info = (MINMAXINFO*)lparam;
+            RECT frame = { 0, 0, 0, 0 };
+            AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForWindow(hwnd));
+            LONG width = (LONG)(gui.title_menus_end + 3.0f * gui.title_button_width) +
+                         (frame.right - frame.left);
+            LONG height = (LONG)(MIN_WINDOW_HEIGHT * gui.dpi_scale);
+            info->ptMinTrackSize.x = std::max(info->ptMinTrackSize.x, width);
+            info->ptMinTrackSize.y = std::max(info->ptMinTrackSize.y, height);
+            return 0;
+        }
+
         case WM_SIZE:
             if (wparam != SIZE_MINIMIZED)
             {
@@ -308,11 +429,21 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
 
         case WM_DPICHANGED:
         {
-            gui.new_dpi_scale = (float)HIWORD(wparam) / (float)USER_DEFAULT_SCREEN_DPI;
+            // Moved to a monitor with another scale: take Windows' suggested size, rescale.
             const RECT* suggested = (const RECT*)lparam;
             SetWindowPos(hwnd, nullptr, suggested->left, suggested->top,
                          suggested->right - suggested->left, suggested->bottom - suggested->top,
                          SWP_NOZORDER | SWP_NOACTIVATE);
+            gui.new_dpi_scale = (float)HIWORD(wparam) / (float)USER_DEFAULT_SCREEN_DPI;
+            // Until the next frame lays the title row out again, hit tests use it rescaled.
+            float ratio = gui.new_dpi_scale / gui.dpi_scale;
+            gui.title_height *= ratio;
+            gui.title_menus_top *= ratio;
+            gui.title_menus_end *= ratio;
+            gui.title_button_width *= ratio;
+            gui.title_buttons_start =
+                (float)(suggested->right - suggested->left) - 3.0f * gui.title_button_width;
+            set_window_icons(HIWORD(wparam));
             return 0;
         }
 
@@ -493,7 +624,7 @@ static void destroy_render_target()
     }
 }
 
-// Segoe UI from Windows, with Yu Gothic merged in for the title's kanji.
+// Segoe UI from Windows.
 static void setup_imgui()
 {
     IMGUI_CHECKVERSION();
@@ -504,11 +635,7 @@ static void setup_imgui()
     theme_apply(gui.dpi_scale);
 
     ImFont* font = add_font_file(SEGOE_FONT, false, nullptr);
-    if (font != nullptr)
-    {
-        add_font_file(JAPANESE_FONT, true, io.Fonts->GetGlyphRangesJapanese());
-    }
-    else
+    if (font == nullptr)
     {
         font = io.Fonts->AddFontDefault();
     }
@@ -658,7 +785,8 @@ static void run_frame()
 {
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
-    // --test-click: pressed on one frame, released on the next, as a person's click.
+    // --test-click: moved there on one frame, pressed on the next, released on the one after,
+    // as a person's click.
     for (TestClick& click : gui.test_clicks)
     {
         if (click.done || gui.results_at == 0 ||
@@ -668,14 +796,12 @@ static void run_frame()
         }
         ImGuiIO& io = ImGui::GetIO();
         io.AddMousePosEvent(click.x, click.y);
-        if (click.hover_only)
+        if (click.step > 0 && !click.hover_only)
         {
-            click.done = true;
-            break;
+            io.AddMouseButtonEvent(click.button, click.step == 1);
         }
-        io.AddMouseButtonEvent(click.button, !click.pressed);
-        click.done = click.pressed;
-        click.pressed = true;
+        click.step++;
+        click.done = click.hover_only || click.step > 2;
         break;
     }
     ImGui::NewFrame();
@@ -684,20 +810,30 @@ static void run_frame()
     ImGui::SetNextWindowPos(viewport->WorkPos);
     ImGui::SetNextWindowSize(viewport->WorkSize);
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-                             ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_MenuBar |
                              ImGuiWindowFlags_NoBringToFrontOnFocus;
+    // Room above the menus (what BeginMainMenuBar does for its safe area).
+    ImGuiContext* context = ImGui::GetCurrentContext();
+    context->NextWindowData.MenuBarOffsetMinVal = ImVec2(0.0f, TITLE_TOP_PADDING * gui.dpi_scale);
     ImGui::Begin("main", nullptr, flags);
+    context->NextWindowData.MenuBarOffsetMinVal = ImVec2(0.0f, 0.0f);
+    if (ImGui::IsKeyPressed(ImGuiKey_F5, false) && !gui.scan.running)
+    {
+        start_refresh({});
+    }
     theme_draw_pattern(ImGui::GetWindowDrawList(), viewport->WorkPos,
                        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x,
                               viewport->WorkPos.y + viewport->WorkSize.y),
                        gui.dpi_scale);
     tables_set_busy(gui.scan.running);
+    draw_menu();
     draw_toolbar();
     draw_page_tabs();
     draw_page();
     draw_status_bar();
     draw_find_window();
     draw_reset_all_window();
+    draw_about();
     ImGui::End();
 
     std::string reset_ip;
@@ -723,23 +859,338 @@ static void run_frame()
     gui.occluded = result == DXGI_STATUS_OCCLUDED;
 }
 
+// The title row: the logo, the menus, the name in the middle and the window buttons on the
+// right. Empty parts of it drag the window (WM_NCHITTEST).
+static void draw_menu()
+{
+    if (!ImGui::BeginMenuBar())
+    {
+        return;
+    }
+
+    float height = ImGui::GetFrameHeight(); // the menus' row, under the top padding
+    ImVec2 top_left = ImGui::GetCursorScreenPos();
+    draw_logo(ImGui::GetWindowDrawList(),
+              ImVec2(top_left.x + height / 2.0f, top_left.y + height / 2.0f), height);
+    ImGui::Dummy(ImVec2(height, height));
+    gui.title_menus_top = top_left.y - ImGui::GetWindowPos().y;
+    gui.title_height = gui.title_menus_top + height; // the whole row, for the window buttons
+
+    if (ImGui::BeginMenu("File"))
+    {
+        if (ImGui::MenuItem("Refresh", "F5", false, !gui.scan.running))
+        {
+            start_refresh({});
+        }
+        if (ImGui::MenuItem("Find Devices...", nullptr, false, !gui.scan.running))
+        {
+            gui.open_find = true;
+        }
+        if (ImGui::MenuItem("Edit devices.ini"))
+        {
+            open_path(gui.devices_path);
+        }
+        if (ImGui::MenuItem("Open CSV Folder", nullptr, false, !gui.saved_folder.empty()))
+        {
+            open_path(gui.saved_folder);
+        }
+        ImGui::Separator();
+        std::vector<std::string> resettable;
+        adapter_ips(resettable);
+        if (ImGui::MenuItem("Reset All Port Counters...", nullptr, false,
+                            !gui.scan.running && !resettable.empty()))
+        {
+            gui.open_reset_all = true;
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Exit"))
+        {
+            PostMessageW(gui.hwnd, WM_CLOSE, 0, 0);
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Help"))
+    {
+        if (ImGui::MenuItem("About enip-scan"))
+        {
+            gui.show_about = true;
+        }
+        ImGui::EndMenu();
+    }
+    gui.title_menus_end = ImGui::GetCursorScreenPos().x;
+
+    draw_title();
+    draw_window_buttons();
+    ImGui::EndMenuBar();
+}
+
+// The ring network logo, the same as the exe's icon (tools/make_icon.py), size pixels across.
+static void draw_logo(ImDrawList* draw, ImVec2 center, float size)
+{
+    float ring = LOGO_RING_RADIUS * size;
+    draw->AddCircle(center, ring, LOGO_RING, 0, LOGO_RING_WIDTH * size);
+    for (int k = 0; k < LOGO_NODE_COUNT; k++)
+    {
+        float angle = -LOGO_PI / 2.0f + (float)k * 2.0f * LOGO_PI / (float)LOGO_NODE_COUNT;
+        ImVec2 node(center.x + ring * std::cos(angle), center.y + ring * std::sin(angle));
+        draw->AddCircleFilled(node, LOGO_NODE_RADIUS * size,
+                              k == LOGO_FAULT_NODE ? LOGO_FAULT : LOGO_NODE);
+    }
+}
+
+// The name in the middle of the title row. Only drawn, so the row still drags the window there.
+static void draw_title()
+{
+    const char* title = APP_NAME_TEXT;
+    ImVec2 size = ImGui::CalcTextSize(title);
+    float middle = ImGui::GetWindowPos().x + ImGui::GetWindowWidth() / 2.0f;
+    float left = std::max(middle - size.x / 2.0f, gui.title_menus_end);
+    float top = ImGui::GetWindowPos().y + gui.title_menus_top +
+                (ImGui::GetFrameHeight() - size.y) / 2.0f; // in line with the menus
+    ImGui::GetWindowDrawList()->AddText(ImVec2(left, top), theme_colors().text, title);
+}
+
+// Minimize, maximize (or restore) and close, at the right end of the title row, the size of
+// Windows' own. Only drawn here: Windows reports their clicks (see window_proc).
+static void draw_window_buttons()
+{
+    float height = gui.title_height;
+    float width = WINDOW_BUTTON_WIDTH * gui.dpi_scale;
+    float left = ImGui::GetWindowPos().x;
+    float right = left + ImGui::GetWindowWidth();
+    float top = ImGui::GetWindowPos().y;
+    gui.title_button_width = width;
+    gui.title_buttons_start = std::max(right - 3.0f * width, gui.title_menus_end);
+
+    bool maximized = IsZoomed(gui.hwnd) != 0;
+    const WPARAM codes[3] = { HTMINBUTTON, HTMAXBUTTON, HTCLOSE };
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->PushClipRect(ImVec2(left, top), ImVec2(right, top + height), false);
+    ImU32 color = ImGui::GetColorU32(ImGuiCol_Text);
+    float half = WINDOW_GLYPH_SIZE * gui.dpi_scale / 2.0f;
+    float thickness = std::fmax(1.0f, gui.dpi_scale);
+    for (int i = 0; i < 3; i++)
+    {
+        ImVec2 min(gui.title_buttons_start + (float)i * width, top);
+        ImVec2 max(min.x + width, top + height);
+        if (gui.hovered_button == codes[i])
+        {
+            draw->AddRectFilled(min, max,
+                                codes[i] == HTCLOSE ? CLOSE_BUTTON_HOVER : WINDOW_BUTTON_HOVER);
+        }
+
+        // Thin line glyphs like Windows' own: a dash, a square (two when maximized), an X.
+        float x = std::floor((min.x + max.x) / 2.0f) + 0.5f;
+        float y = std::floor((min.y + max.y) / 2.0f) + 0.5f;
+        if (i == 0)
+        {
+            draw->AddLine(ImVec2(x - half, y), ImVec2(x + half, y), color, thickness);
+        }
+        else if (i == 1 && !maximized)
+        {
+            draw->AddRect(ImVec2(x - half, y - half), ImVec2(x + half, y + half), color, 0.0f, 0,
+                          thickness);
+        }
+        else if (i == 1)
+        {
+            float shift = half * WINDOW_RESTORE_SHIFT;
+            draw->AddRect(ImVec2(x - half, y - half + shift), ImVec2(x + half - shift, y + half),
+                          color, 0.0f, 0, thickness);
+            draw->AddLine(ImVec2(x - half + shift, y - half + shift),
+                          ImVec2(x - half + shift, y - half), color, thickness);
+            draw->AddLine(ImVec2(x - half + shift, y - half), ImVec2(x + half, y - half), color,
+                          thickness);
+            draw->AddLine(ImVec2(x + half, y - half), ImVec2(x + half, y + half - shift), color,
+                          thickness);
+            draw->AddLine(ImVec2(x + half, y + half - shift),
+                          ImVec2(x + half - shift, y + half - shift), color, thickness);
+        }
+        else
+        {
+            draw->AddLine(ImVec2(x - half, y - half), ImVec2(x + half, y + half), color,
+                          thickness);
+            draw->AddLine(ImVec2(x - half, y + half), ImVec2(x + half, y - half), color,
+                          thickness);
+        }
+    }
+    draw->PopClipRect();
+}
+
+static void draw_about()
+{
+    if (gui.show_about)
+    {
+        ImGui::OpenPopup("About enip-scan");
+        gui.show_about = false;
+    }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing,
+                            ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal("About enip-scan", nullptr,
+                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
+    {
+        return;
+    }
+    float size = ImGui::GetFrameHeight() * 2.0f;
+    ImVec2 at = ImGui::GetCursorScreenPos();
+    draw_logo(ImGui::GetWindowDrawList(), ImVec2(at.x + size / 2.0f, at.y + size / 2.0f), size);
+    ImGui::Dummy(ImVec2(size, size));
+    ImGui::SameLine();
+    ImGui::BeginGroup();
+    ImGui::Text("enip-scan %s", VERSION_TEXT);
+    ImGui::TextUnformatted("Reads every EtherNet/IP device in devices.ini once and saves CSV.");
+    ImGui::EndGroup();
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Only reads, except the port counter reset you ask for (statistics only).");
+    ImGui::TextUnformatted("github.com/RoyalPizza/controls-tools");
+    ImGui::Spacing();
+    if (ImGui::Button("Close"))
+    {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+static bool is_window_button(WPARAM hit)
+{
+    return hit == HTMINBUTTON || hit == HTMAXBUTTON || hit == HTCLOSE;
+}
+
+static void press_window_button(WPARAM hit)
+{
+    if (hit == HTMINBUTTON)
+    {
+        ShowWindow(gui.hwnd, SW_MINIMIZE);
+    }
+    else if (hit == HTMAXBUTTON)
+    {
+        ShowWindow(gui.hwnd, IsZoomed(gui.hwnd) ? SW_RESTORE : SW_MAXIMIZE);
+    }
+    else if (hit == HTCLOSE)
+    {
+        PostMessageW(gui.hwnd, WM_CLOSE, 0, 0);
+    }
+}
+
+// WM_NCCALCSIZE: the client area covers the title bar; the side and bottom borders stay (they
+// resize, and Windows draws the shadow around them). Maximized, the window's frame hangs off
+// the screen, so the top is moved down by the frame's thickness to keep the title row visible.
+static LRESULT calculate_client_area(HWND hwnd, WPARAM wparam, LPARAM lparam)
+{
+    if (!wparam)
+    {
+        return DefWindowProcW(hwnd, WM_NCCALCSIZE, wparam, lparam);
+    }
+    NCCALCSIZE_PARAMS* parameters = (NCCALCSIZE_PARAMS*)lparam;
+    LONG original_top = parameters->rgrc[0].top;
+    LRESULT result = DefWindowProcW(hwnd, WM_NCCALCSIZE, wparam, lparam);
+    if (result != 0)
+    {
+        return result;
+    }
+    parameters->rgrc[0].top = original_top;
+    if (IsZoomed(hwnd))
+    {
+        UINT dpi = GetDpiForWindow(hwnd);
+        parameters->rgrc[0].top += GetSystemMetricsForDpi(SM_CYFRAME, dpi) +
+                                   GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+    }
+    return 0;
+}
+
+// WM_NCHITTEST: in the title row, the window buttons are Windows' (so Windows 11 shows its
+// snap layouts on maximize), and the logo and the empty space after the menus drag the window.
+// A thin band at the top resizes, as the title bar did.
+static LRESULT title_hit_test(HWND hwnd, LPARAM lparam)
+{
+    LRESULT hit = DefWindowProcW(hwnd, WM_NCHITTEST, 0, lparam);
+    if (hit != HTCLIENT)
+    {
+        return hit;
+    }
+    POINT point = { (short)LOWORD(lparam), (short)HIWORD(lparam) };
+    ScreenToClient(hwnd, &point);
+    float x = (float)point.x;
+    float y = (float)point.y;
+    if (y >= gui.title_height)
+    {
+        return HTCLIENT;
+    }
+
+    RECT client;
+    GetClientRect(hwnd, &client);
+    float band = TOP_RESIZE_BAND * gui.dpi_scale;
+    if (!IsZoomed(hwnd) && y < band)
+    {
+        if (x < band * 2.0f)
+        {
+            return HTTOPLEFT;
+        }
+        if (x >= (float)client.right - band * 2.0f)
+        {
+            return HTTOPRIGHT;
+        }
+        return HTTOP;
+    }
+    // A popup or a menu over the row keeps the mouse.
+    if (ImGui::GetCurrentContext() != nullptr && ImGui::GetIO().WantCaptureMouse &&
+        ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+    {
+        return HTCLIENT;
+    }
+    if (x >= gui.title_buttons_start)
+    {
+        const WPARAM codes[3] = { HTMINBUTTON, HTMAXBUTTON, HTCLOSE };
+        int index = (int)((x - gui.title_buttons_start) / gui.title_button_width);
+        return codes[std::min(std::max(index, 0), 2)];
+    }
+    // The logo and the space after the menus drag the window.
+    if (x < gui.title_height || x >= gui.title_menus_end)
+    {
+        return HTCAPTION;
+    }
+    return HTCLIENT;
+}
+
+// The exe's icon at the sizes this monitor wants, for the taskbar and Alt+Tab.
+static void set_window_icons(UINT dpi)
+{
+    HINSTANCE instance = GetModuleHandleW(nullptr);
+    HICON big_icon = (HICON)LoadImageW(instance, MAKEINTRESOURCEW(RESOURCE_APP_ICON), IMAGE_ICON,
+                                       GetSystemMetricsForDpi(SM_CXICON, dpi),
+                                       GetSystemMetricsForDpi(SM_CYICON, dpi), LR_DEFAULTCOLOR);
+    HICON small_icon =
+        (HICON)LoadImageW(instance, MAKEINTRESOURCEW(RESOURCE_APP_ICON), IMAGE_ICON,
+                          GetSystemMetricsForDpi(SM_CXSMICON, dpi),
+                          GetSystemMetricsForDpi(SM_CYSMICON, dpi), LR_DEFAULTCOLOR);
+    if (big_icon != nullptr)
+    {
+        SendMessageW(gui.hwnd, WM_SETICON, ICON_BIG, (LPARAM)big_icon);
+        if (gui.icon_big != nullptr)
+        {
+            DestroyIcon(gui.icon_big);
+        }
+        gui.icon_big = big_icon;
+    }
+    if (small_icon != nullptr)
+    {
+        SendMessageW(gui.hwnd, WM_SETICON, ICON_SMALL, (LPARAM)small_icon);
+        if (gui.icon_small != nullptr)
+        {
+            DestroyIcon(gui.icon_small);
+        }
+        gui.icon_small = small_icon;
+    }
+}
+
 static void draw_toolbar()
 {
-    const ThemeColors& colors = theme_colors();
-    ImGui::PushStyleColor(ImGuiCol_Text, colors.accent);
-    ImGui::TextUnformatted(theme_title());
-    ImGui::PopStyleColor();
-    ImGui::SameLine();
-    ImGui::TextUnformatted("enip-scan");
-    ImGui::SameLine(0.0f, 24.0f * gui.dpi_scale);
-
     ImGui::BeginDisabled(gui.scan.running);
     if (ImGui::Button(gui.scan.running ? "Reading..." : "Refresh"))
     {
         start_refresh({});
     }
     ImGui::SameLine();
-    if (ImGui::Button("Find devices..."))
+    if (ImGui::Button("Find Devices..."))
     {
         gui.open_find = true;
     }
@@ -751,7 +1202,7 @@ static void draw_toolbar()
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(gui.saved_folder.empty());
-    if (ImGui::Button("Open CSV folder"))
+    if (ImGui::Button("Open CSV Folder"))
     {
         open_path(gui.saved_folder);
     }
@@ -767,7 +1218,7 @@ static void draw_toolbar()
     ImGui::EndDisabled();
 
     ImGui::SameLine(0.0f, 24.0f * gui.dpi_scale);
-    ImGui::Checkbox("Only problems", &gui.filter.only_problems);
+    ImGui::Checkbox("Only Problems", &gui.filter.only_problems);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(220.0f * gui.dpi_scale);
     if (ImGui::InputTextWithHint("##filter", "Filter name, IP, product", gui.filter_text,
@@ -910,14 +1361,14 @@ static void draw_find_window()
 {
     if (gui.open_find)
     {
-        ImGui::OpenPopup("Find devices");
+        ImGui::OpenPopup("Find Devices");
         gui.open_find = false;
     }
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowSize(ImVec2(760.0f * gui.dpi_scale, 520.0f * gui.dpi_scale),
                              ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (!ImGui::BeginPopupModal("Find devices", nullptr, ImGuiWindowFlags_NoSavedSettings))
+    if (!ImGui::BeginPopupModal("Find Devices", nullptr, ImGuiWindowFlags_NoSavedSettings))
     {
         return;
     }
@@ -943,7 +1394,7 @@ static void draw_find_window()
         ImGui::TableSetupColumn("Add");
         ImGui::TableSetupColumn("IP");
         ImGui::TableSetupColumn("Product");
-        ImGui::TableSetupColumn("Rev");
+        ImGui::TableSetupColumn("Revision");
         ImGui::TableSetupColumn("Serial");
         ImGui::TableSetupColumn("Note", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
@@ -971,13 +1422,13 @@ static void draw_find_window()
         ImGui::EndTable();
     }
 
-    if (ImGui::Button("Add selected to devices.ini"))
+    if (ImGui::Button("Add Selected to devices.ini"))
     {
         add_found_devices();
         ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine();
-    if (ImGui::Button("Select all"))
+    if (ImGui::Button("Select All"))
     {
         for (FoundDevice& device : gui.found)
         {

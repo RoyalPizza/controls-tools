@@ -44,9 +44,12 @@ Reads every EtherNet/IP device in `devices.ini` once on Refresh and saves CSV sn
 ```
 src/            cip (CIP messages), enip (encapsulation, sessions, ListIdentity), probe (read one
                 device), scan (device list, refresh threads), report (CSV), log, file, ini, utf8
-src/gui/        bin\enip-scan.exe: gui_main (window, toolbar, Find devices), tables, theme
+src/gui/        bin\enip-scan.exe: gui_main (window, own title row as in Hanko, menus,
+                toolbar, dialogs), tables, theme (Matsuri colours, network grid), app.rc
 src/tests/      bin\enip-scan-tests.exe: byte-level checks; --read, --find, --live
-tools/          fake_aentr.py: fake devices on 127.0.0.2-6 for testing without hardware
+tools/          fake_aentr.py: fake devices on 127.0.0.2-7 for testing without hardware;
+                make_icon.py: draws assets/enip-scan.ico (same logo as draw_logo)
+assets/         enip-scan.ico
 ```
 - `build.bat` or `build.bat release`. Warnings are errors.
 - `bin\enip-scan-tests.exe` after every change (exit code 1 on failure).
@@ -54,6 +57,10 @@ tools/          fake_aentr.py: fake devices on 127.0.0.2-6 for testing without h
   `python -I tools/fake_aentr.py --print > fake.ini` and
   `bin\enip-scan-tests.exe --live fake.ini <out folder>`.
 - UI check: `bin\enip-scan.exe --devices fake.ini --refresh --page devices|ports|modules
-  --screenshot out.bmp --delay 2000`.
+  --screenshot out.bmp --delay 2000`, plus `--sort <column> [--descending]` and
+  `--test-click <x> <y> <left|right|hover> <ms>` (repeatable) to drive menus, buttons,
+  header sorting and tooltips. The window buttons are Windows' non-client hits: check them
+  with WM_NCHITTEST and WM_NCLBUTTONDOWN/UP from outside.
+- Not Japanese-themed: no kanji, no shippo.
 - Real devices can't be reached from the dev machine. The owner runs it on site and sends
   `enip-scan.log` (with `trace = yes`) when something reads wrong.
