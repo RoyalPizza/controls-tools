@@ -122,6 +122,24 @@ const char* table_port_column_help(int column);
 const char* table_module_column_name(int column);
 const char* table_module_column_help(int column);
 
+// Troubleshooting for a column that can show a problem, shown under the help in the header
+// tooltip: what is normal, what usually causes a bad value, and how to tell the causes apart.
+struct Troubleshooting
+{
+    const char* normal = nullptr;
+    const char* causes = nullptr;
+    const char* check = nullptr;
+};
+
+// The column's troubleshooting, or nullptr for a column that never shows a problem.
+const Troubleshooting* table_device_column_troubleshooting(int column);
+const Troubleshooting* table_port_column_troubleshooting(int column);
+const Troubleshooting* table_module_column_troubleshooting(int column);
+
+// The "is it still happening?" test for counter columns: reset and refresh for port counters,
+// two refreshes apart for connection counters (which can't be reset).
+const char* table_climb_test(bool port_counter);
+
 // Sort rows by column, smallest first or (descending) largest first. Text ignores case, IPs
 // sort by number (10.0.0.9 before 10.0.0.10). Rows without a value for the column go last
 // either way; equal values keep their order. A column out of range leaves rows as they are.

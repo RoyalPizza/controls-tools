@@ -261,6 +261,321 @@ constexpr ColumnText MODULE_TEXT[] = {
       "answered." },
 };
 
+// Troubleshooting, by column. Counters count since the device started or since its counters
+// were last reset, so the usual test is: reset, refresh a while later, see what still climbs.
+constexpr const char* PORT_CLIMB_TEST =
+    "Port counters add up since the device started (or was last reset), so a big number can be "
+    "old. Right-click the row, Reset Port Counters, then Refresh after 10 to 30 minutes: still "
+    "climbing means it is happening now; staying at 0 means the old count was a one-off.";
+constexpr const char* CONNECTION_CLIMB_TEST =
+    "Connection counters add up since the device started and can't be reset from here, so a "
+    "big number can be old. Refresh, wait a few minutes, Refresh again: if it grew, it is "
+    "happening now.";
+
+constexpr Troubleshooting NO_TROUBLE = {};
+
+// Devices columns before the counters, in DeviceColumn order.
+constexpr Troubleshooting DEVICE_TROUBLE[COLUMN_COUNTERS] = {
+    NO_TROUBLE, // Name
+    NO_TROUBLE, // IP
+    { "OK.",
+      "No Answer: the device is off, unplugged, at another address, or this PC can't reach its "
+      "network (another VLAN or subnet, a firewall). Partial: the device answered but was too "
+      "busy for some requests, or refused one it doesn't support.",
+      "No Answer: ping the address, open its web page, look at its link lights, and compare the "
+      "IP in devices.ini with the I/O tree in Studio 5000. Partial: First Error and "
+      "enip-scan.log say which request failed; refresh again to see if it was a one-off." },
+    NO_TROUBLE, // Product
+    NO_TROUBLE, // Revision
+    { "Owned, configured, I/O connection in run. Drives here show not owned, which is normal "
+      "for them.",
+      "A faulted I/O connection: a connection to this device (for an adapter, usually to one "
+      "module in its rack) timed out or is being refused. A minor or major fault: the device "
+      "reports a problem of its own.",
+      "Look at the Modules tab for a slot that doesn't answer, at Open Other Rejects and "
+      "Connection Timeouts for this device, and at the yellow triangle in the Studio 5000 I/O "
+      "tree, whose Connection tab gives the fault code." },
+    { "Ring for every device that is wired into a ring.",
+      "Linear on a device that should be in a ring: only one of its ports is connected or has "
+      "link, or the ring has no supervisor running.",
+      "Ports tab: a ring device needs link on both ports. If its neighbours say Ring and it "
+      "says Linear, check its second port and that cable." },
+    { "Normal on every device of every ring.",
+      "Ring Fault: the ring is open somewhere: a cable unplugged or broken, a connector loose, "
+      "a device in the ring powered off, or a switch ring port down. Traffic still flows the "
+      "other way round, but there is no second path left. Partial Network Fault: a cable or "
+      "port passing traffic in one direction only. Rapid Fault/Restore: a connector making and "
+      "breaking contact. Unexpected Loop: a cable patched into a loop outside the ring.",
+      "All devices of one ring show it together. One switch can supervise several rings under "
+      "the same MAC, so it can be a group of devices with that supervisor, not all of them. "
+      "The break is between the two ports that show link down on the Ports tab (sort the "
+      "Link column). If the fault comes "
+      "and goes between refreshes, suspect a connector; reset port counters and watch Carrier "
+      "Sense and FCS errors on the two neighbours of the break." },
+    { "The same supervisor on every device of one ring.",
+      "All zeros: the device hears no ring supervisor (linear, or the ring isn't running). "
+      "Two different supervisors where you expect one ring: two rings, or two supervisors "
+      "configured on one ring.",
+      "Sort by this column to see which devices hear which supervisor. On the switch acting as "
+      "supervisor, its DLR status page lists the ring, its state and the last nodes on each "
+      "side of a fault." },
+};
+
+// Connection Manager counters, in probe.hpp's order.
+constexpr Troubleshooting CONNECTION_COUNTER_TROUBLE[CONNECTION_COUNTER_COUNT] = {
+    { "A small number (tens) that stays the same between refreshes. Each controller download, "
+      "power cycle or Program-to-Run change adds some.",
+      "Steadily climbing: some connection keeps failing and the controller keeps retrying it. "
+      "The reason shows in the reject and timeout counters next to it.",
+      "Refresh twice a few minutes apart. If it climbs, look at which of Open Other Rejects, "
+      "Open Resource Rejects or Connection Timeouts climbs with it." },
+    { "0.",
+      "The controller asks for a connection the device can't accept as asked: wrong module "
+      "definition, connection size or format in Studio 5000, often after a firmware change.",
+      "Compare the module's definition (catalog, revision, connection type) in Studio 5000 "
+      "with the Product and Revision columns. Not a network problem." },
+    { "0.",
+      "The device is out of room: more connections configured than it holds (a 1734-AENTR "
+      "takes 20 I/O connections; safety and direct-connected modules use more of them), or "
+      "too many HMIs and MSG instructions talking to it.",
+      "The adapter's web page, I/O Connections page, shows how many are in use. Rack-optimized "
+      "connections for standard digital modules, or a second adapter, frees room." },
+    { "0, or a few after power cycles and downloads.",
+      "Climbing: one connection is refused over and over, about every 2 seconds. Usually a "
+      "module in the rack that is missing, failed, unpowered, in the wrong slot, or a "
+      "different catalog or firmware from what Studio 5000 expects; or the adapter's chassis "
+      "size is wrong.",
+      "Modules tab: look for no answer or faulted in this rack. In Studio 5000 the faulted "
+      "module shows a yellow triangle and a fault code. Fix it and this counter stops "
+      "climbing (it only clears when the adapter restarts)." },
+    { "A small number, growing only with downloads, Program mode or inhibiting modules.",
+      "Climbing on its own: connections are being closed and reopened, often together with "
+      "timeouts.",
+      "Look at Connection Timeouts and Open Requests on the same device." },
+    { "0.",
+      "Malformed close requests. Very unusual.",
+      "Only worth a look if it climbs; it points at the controller, not the network." },
+    { "0, or small.",
+      "The controller closing a connection the device had already dropped: follows timeouts.",
+      "Look at Connection Timeouts on the same device; fix those and this stops." },
+    { "0. A few after a power outage, an unplugged cable or a ring break are expected.",
+      "Climbing: packets stop arriving in time, now and then. A cable, connector or noise "
+      "problem (port errors climb too); a ring that breaks and heals; a network or device too "
+      "busy for the RPI (flooding multicast, too-fast RPIs); or a switch problem upstream.",
+      "Reset port counters and refresh later. Timeouts with FCS or alignment errors: cabling "
+      "or noise on that link. Timeouts with Ring Fault coming and going: the ring. Timeouts "
+      "with clean ports everywhere: load (In Non-Unicast, In Discards) or the switch. In "
+      "Studio 5000 these show as connection faults 16#0203." },
+};
+
+// Devices columns after the counters, in DeviceColumn order.
+constexpr Troubleshooting DEVICE_TAIL_TROUBLE[] = {
+    { "0. A few after cables were plugged or unplugged are nothing to worry about.",
+      "Any of the port errors: see the Ports tab for which port and which kind.",
+      "Ports tab, filter by this device, sort by Error Total." },
+    { "0.",
+      "A configured slot that is empty, a failed module, no backplane or field power for that "
+      "section (check the 1734-EP24DC or FPD), a bad terminal base, or a chassis size on the "
+      "adapter that doesn't match the modules fitted.",
+      "Modules tab for the slot and its error, then the module's own lights. Reseat or swap "
+      "it with a known good one: if the fault moves with the module, it's the module." },
+    NO_TROUBLE, // Serial
+    { "Blank.",
+      "No reply in time: the device is busy or the link is dropping packets. Refused: the "
+      "device doesn't have that object, which is harmless.",
+      "enip-scan.log has every request and reply. Refresh again: a one-off timeout clears, a "
+      "repeated one doesn't." },
+    { "Blank, or Cleared and the number of ports after a reset.",
+      "Not reset: no reply from the device. Refused: the device doesn't allow its counters to "
+      "be reset over CIP.",
+      "Refused devices may still allow it from their web page. Nothing on the device changed "
+      "either way." },
+};
+
+// Ports columns before the counters, in PortColumn order.
+constexpr Troubleshooting PORT_TROUBLE[PORT_COLUMN_COUNTERS] = {
+    NO_TROUBLE, // Name
+    NO_TROUBLE, // IP
+    NO_TROUBLE, // Port
+    { "100M full on every port in use; link down only on a port with nothing plugged in.",
+      "Link down on a port that should be connected: cable unplugged or broken, the device at "
+      "the other end off, or a bad port. HALF: the other end has its speed or duplex set by "
+      "hand (forced) while this side auto-negotiates, or the reverse.",
+      "Look at the port's link light and the device at the other end of the cable. In a ring, "
+      "the two link-down ports either side of a break tell you which cable. For HALF, check "
+      "the switch port's speed and duplex settings: both ends should be on auto." },
+    { "0. A few after cables were plugged or unplugged are normal.",
+      "Every error counter of the port added up; the columns to the right show which kind.",
+      "Sort by this column to find the worst ports, then read across to see which counter it "
+      "is." },
+};
+
+// Interface counters, in probe.hpp's order.
+constexpr Troubleshooting INTERFACE_COUNTER_TROUBLE[INTERFACE_COUNTER_COUNT] = {
+    NO_TROUBLE,
+    NO_TROUBLE,
+    { "Much lower than unicast, growing at a steady rate.",
+      "Very high and growing fast compared with unicast, on many devices at once: multicast "
+      "flooding (IGMP snooping off or no querier on the switches, so every device gets every "
+      "multicast I/O packet) or a broadcast storm from a loop.",
+      "Compare this column across devices: flooding raises it everywhere on the same network. "
+      "Check IGMP snooping and the querier on the switches, and look for a loop (Ring Status "
+      "Unexpected Loop)." },
+    { "0.",
+      "The device was handed more traffic than it could take in: multicast flooding, a "
+      "broadcast storm, or a burst of messaging.",
+      "If In Non-Unicast is high too, it is flooding (see that column). If only one device "
+      "discards, look at what talks to it (HMIs, MSG instructions, too-fast RPIs)." },
+    { "0.",
+      "Damaged frames: the media counters (FCS, alignment, frame too long, MAC receive) say "
+      "which kind and so what to fix.",
+      "Read across to the media counters on the same port." },
+    NO_TROUBLE,
+    NO_TROUBLE,
+    NO_TROUBLE,
+    NO_TROUBLE,
+    { "0.",
+      "The port couldn't send everything the device wanted to: a link congested by too much "
+      "traffic, or a half-duplex link losing time to collisions.",
+      "Check the Link column for HALF and the collision counters. Otherwise look at load: "
+      "too-fast RPIs, flooding." },
+    { "0.",
+      "Frames the device failed to send: collisions, MAC transmit errors or carrier loss.",
+      "Read across to Late and Excessive Collisions, MAC Transmit Errors and Carrier Sense "
+      "Errors on the same port." },
+};
+
+// Media counters, in probe.hpp's order.
+constexpr Troubleshooting MEDIA_COUNTER_TROUBLE[MEDIA_COUNTER_COUNT] = {
+    { "0. A few from plugging a cable in are normal.",
+      "The same as FCS errors (cable, connector, noise), or a duplex mismatch.",
+      "If collisions or HALF show on this port, it's duplex: set both ends to auto. "
+      "Otherwise treat it like FCS errors." },
+    { "0. A handful from plugging or unplugging a cable is normal and stays put.",
+      "Climbing: a damaged cable, a badly made or loose connector, a cable run next to motor "
+      "or drive output wiring (noise), a shield not grounded right, or a failing port at the "
+      "other end of the cable.",
+      "Errors on one port point at that one cable: check the neighbour at the other end too, "
+      "its port on that cable usually counts as well. Errors on several devices near the same "
+      "drives point at noise and routing. Swap the cable and see if the count stops." },
+    { "0 on a full-duplex link (100M full).",
+      "Any count on a full-duplex link means the two ends disagree on duplex.",
+      "Look at Link (HALF) on this port and the device at the other end; set both to auto." },
+    { "0 on a full-duplex link.",
+      "A duplex mismatch, or a busy half-duplex link.",
+      "Same as Single Collisions: check Link for HALF on both ends." },
+    { "0. Ignore it on 100 Mbit/s links.",
+      "An old 10 Mbit/s transceiver test; it means nothing on modern links.",
+      "Nothing to check." },
+    { "0 on a full-duplex link.",
+      "The port is running half duplex, waiting for a quiet line before sending.",
+      "Check Link for HALF; set both ends to auto." },
+    { "0. Never normal.",
+      "Almost always a duplex mismatch (one end full, the other half). Rarely a cable longer "
+      "than 100 m or a faulty port.",
+      "Check Link for HALF here and on the device at the other end. Fix the duplex and they "
+      "stop." },
+    { "0. Never normal.",
+      "A bad duplex mismatch or a hopelessly overloaded half-duplex link: frames are lost.",
+      "Check Link for HALF on both ends first." },
+    { "0.",
+      "The device's own Ethernet hardware struggling: overloaded, or failing.",
+      "If it climbs while traffic is normal, suspect the device: power-cycle it, check its "
+      "firmware, replace it if it keeps on." },
+    { "0. A few from plugging or unplugging are normal.",
+      "The link dropping out while sending: a loose or damaged connector, a cable flexing "
+      "(moving machinery), or the device at the other end resetting.",
+      "Often goes with Ring Fault coming and going. Check and reseat the connectors at both "
+      "ends of that cable; look for cables that move with the machine." },
+    { "0.",
+      "A switch port sending VLAN-tagged or jumbo frames the device doesn't expect, or frames "
+      "damaged on the way.",
+      "Check the switch port's VLAN setting (the device's VLAN should be untagged on that "
+      "port). If FCS errors climb as well, it's damage, not tagging." },
+    { "0.",
+      "The device couldn't take in what arrived: overloaded by traffic (flooding), or its "
+      "hardware failing.",
+      "Compare In Non-Unicast with other devices: if it's high everywhere, fix the flooding. "
+      "If only this device counts, suspect the device." },
+};
+
+// Modules columns, in ModuleColumn order.
+constexpr Troubleshooting MODULE_TROUBLE[MODULE_COLUMN_COUNT] = {
+    NO_TROUBLE, // Name
+    NO_TROUBLE, // IP
+    NO_TROUBLE, // Slot
+    { "The catalog number configured for that slot in Studio 5000.",
+      "No answer: the slot is empty, the module failed, its section has no backplane power "
+      "(1734-EP24DC or FPD), the terminal base is bad, or the adapter's chassis size stops "
+      "before this slot.",
+      "Look at the module's lights and that the module is seated. Swap it with a known good "
+      "one: if the fault moves with it, it's the module; if it stays, it's the base or power. "
+      "Compare the catalog with the I/O tree." },
+    NO_TROUBLE, // Revision
+    { "Owned, configured, I/O connection in run.",
+      "A faulted connection or a fault the module reports itself (for safety modules, often "
+      "a wiring or test-pulse fault on a channel).",
+      "Studio 5000: the module's Connection tab shows the fault code; safety modules also "
+      "report the faulted channel. Check the module's own status lights." },
+    NO_TROUBLE, // Serial
+    { "Blank.",
+      "0x0204 Unconnected request timed out: the adapter got no reply from the slot (see "
+      "Product). 0x0311 or 0x0312: the slot is past the end of the rack.",
+      "Same checks as a Product of no answer." },
+};
+
+static const Troubleshooting* trouble_or_null(const Troubleshooting& trouble)
+{
+    return trouble.normal == nullptr ? nullptr : &trouble;
+}
+
+const Troubleshooting* table_device_column_troubleshooting(int column)
+{
+    if (column >= 0 && column < COLUMN_COUNTERS)
+    {
+        return trouble_or_null(DEVICE_TROUBLE[column]);
+    }
+    if (column >= COLUMN_COUNTERS && column < COLUMN_PORT_ERRORS)
+    {
+        return trouble_or_null(CONNECTION_COUNTER_TROUBLE[column - COLUMN_COUNTERS]);
+    }
+    if (column >= COLUMN_PORT_ERRORS && column < DEVICE_COLUMN_COUNT)
+    {
+        return trouble_or_null(DEVICE_TAIL_TROUBLE[column - COLUMN_PORT_ERRORS]);
+    }
+    return nullptr;
+}
+
+const Troubleshooting* table_port_column_troubleshooting(int column)
+{
+    if (column >= 0 && column < PORT_COLUMN_COUNTERS)
+    {
+        return trouble_or_null(PORT_TROUBLE[column]);
+    }
+    if (column >= PORT_COLUMN_COUNTERS && column < PORT_COLUMN_MAC)
+    {
+        const CounterColumn& counter = PORT_COUNTER_COLUMNS[column - PORT_COLUMN_COUNTERS];
+        return trouble_or_null(counter.source == CounterSource::MEDIA
+                                   ? MEDIA_COUNTER_TROUBLE[counter.index]
+                                   : INTERFACE_COUNTER_TROUBLE[counter.index]);
+    }
+    return nullptr;
+}
+
+const Troubleshooting* table_module_column_troubleshooting(int column)
+{
+    if (column >= 0 && column < MODULE_COLUMN_COUNT)
+    {
+        return trouble_or_null(MODULE_TROUBLE[column]);
+    }
+    return nullptr;
+}
+
+const char* table_climb_test(bool port_counter)
+{
+    return port_counter ? PORT_CLIMB_TEST : CONNECTION_CLIMB_TEST;
+}
+
 // One column's value for sorting: a number or text.
 struct SortKey
 {

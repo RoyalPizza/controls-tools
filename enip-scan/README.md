@@ -15,7 +15,8 @@ changes configuration.
    tables show your names.
 4. **Refresh** (or F5). A progress bar shows while it reads; the tables appear when it is done. Red rows have something wrong. Click any
    column header, in any table, to sort by it; click again to reverse, a third time for the
-   original order. Hover a header for what the column means and what to look for.
+   original order. Hover a header for what the column means; columns that can show a problem also have a
+   Troubleshooting section: what is normal, likely causes, and how to tell them apart.
 5. Refresh again any time: the tables stay on screen (with your sort) and only the numbers
    change, so you can watch a counter.
 6. **Resetting port counters** (FCS, alignment, collisions, errors, traffic), 1734-AENTR

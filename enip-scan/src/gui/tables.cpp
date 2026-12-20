@@ -44,6 +44,9 @@ static bool busy = false;
 static void setup_columns(TableKind kind, int count);
 static const char* column_name(TableKind kind, int column);
 static const char* column_help(TableKind kind, int column);
+static const Troubleshooting* column_troubleshooting(TableKind kind, int column);
+static int column_counter_kind(TableKind kind, int column);
+static void draw_troubleshooting(const Troubleshooting& trouble, int counter_kind);
 static void header_row(TableKind kind, int count);
 static void read_sort(TableKind kind);
 static void setup_frozen();
@@ -392,9 +395,77 @@ static void header_row(TableKind kind, int count)
             ImGui::Separator();
             ImGui::PushTextWrapPos(ImGui::GetFontSize() * TOOLTIP_WIDTH_EM);
             ImGui::TextUnformatted(column_help(kind, column));
+            const Troubleshooting* trouble = column_troubleshooting(kind, column);
+            if (trouble != nullptr)
+            {
+                draw_troubleshooting(*trouble, column_counter_kind(kind, column));
+            }
             ImGui::PopTextWrapPos();
             ImGui::EndTooltip();
         }
+    }
+}
+
+static const Troubleshooting* column_troubleshooting(TableKind kind, int column)
+{
+    switch (kind)
+    {
+        case TableKind::DEVICES:
+            return table_device_column_troubleshooting(column);
+        case TableKind::PORTS:
+            return table_port_column_troubleshooting(column);
+        case TableKind::MODULES:
+            return table_module_column_troubleshooting(column);
+    }
+    return nullptr;
+}
+
+// 0: not a counter; 1: a port counter (can be reset); 2: a connection counter (can't).
+static int column_counter_kind(TableKind kind, int column)
+{
+    switch (kind)
+    {
+        case TableKind::DEVICES:
+            if (column >= COLUMN_COUNTERS && column < COLUMN_PORT_ERRORS)
+            {
+                return 2;
+            }
+            return column == COLUMN_PORT_ERRORS ? 1 : 0;
+        case TableKind::PORTS:
+            return column >= PORT_COLUMN_ERROR_TOTAL && column < PORT_COLUMN_MAC ? 1 : 0;
+        case TableKind::MODULES:
+            return 0;
+    }
+    return 0;
+}
+
+// The troubleshooting part of a header tooltip, set apart under its own heading.
+static void draw_troubleshooting(const Troubleshooting& trouble, int counter_kind)
+{
+    const ThemeColors& colors = theme_colors();
+    const char* labels[3] = { "Normal", "Likely causes", "How to tell" };
+    const char* texts[3] = { trouble.normal, trouble.causes, trouble.check };
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::PushStyleColor(ImGuiCol_Text, colors.warning);
+    ImGui::TextUnformatted("Troubleshooting");
+    ImGui::PopStyleColor();
+    for (int i = 0; i < 3; i++)
+    {
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Text, colors.hint);
+        ImGui::TextUnformatted(labels[i]);
+        ImGui::PopStyleColor();
+        ImGui::TextUnformatted(texts[i]);
+    }
+    if (counter_kind != 0)
+    {
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Text, colors.hint);
+        ImGui::TextUnformatted("Is it still happening?");
+        ImGui::PopStyleColor();
+        ImGui::TextUnformatted(table_climb_test(counter_kind == 1));
     }
 }
 

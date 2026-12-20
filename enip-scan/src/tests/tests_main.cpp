@@ -489,9 +489,44 @@ static void test_module_sort()
     }
 }
 
-// Every column of every table has a full name and help text.
+// Every column of every table has a full name and help text, and every column that can show a
+// problem (red text or a red count) has troubleshooting with all three parts.
 static void test_column_text()
 {
+    const int device_problem_columns[] = { COLUMN_RESULT, COLUMN_STATUS, COLUMN_RING,
+                                           COLUMN_RING_STATUS, COLUMN_SUPERVISOR,
+                                           COLUMN_PORT_ERRORS, COLUMN_BAD_MODULES,
+                                           COLUMN_FIRST_ERROR, COLUMN_COUNTER_RESET };
+    for (int column : device_problem_columns)
+    {
+        const Troubleshooting* trouble = table_device_column_troubleshooting(column);
+        check(trouble != nullptr && trouble->causes != nullptr && trouble->check != nullptr,
+              "devices problem column has troubleshooting");
+    }
+    for (int column = COLUMN_COUNTERS; column < COLUMN_PORT_ERRORS; column++)
+    {
+        check(table_device_column_troubleshooting(column) != nullptr,
+              "connection counter has troubleshooting");
+    }
+    for (int i = 0; i < PORT_COUNTER_COLUMN_COUNT; i++)
+    {
+        if (PORT_COUNTER_COLUMNS[i].is_error)
+        {
+            check(table_port_column_troubleshooting(PORT_COLUMN_COUNTERS + i) != nullptr,
+                  "port error counter has troubleshooting");
+        }
+    }
+    check(table_port_column_troubleshooting(PORT_COLUMN_LINK) != nullptr &&
+              table_port_column_troubleshooting(PORT_COLUMN_ERROR_TOTAL) != nullptr,
+          "link and error total have troubleshooting");
+    check(table_module_column_troubleshooting(MODULE_COLUMN_PRODUCT) != nullptr &&
+              table_module_column_troubleshooting(MODULE_COLUMN_STATUS) != nullptr &&
+              table_module_column_troubleshooting(MODULE_COLUMN_ERROR) != nullptr,
+          "module problem columns have troubleshooting");
+    check(table_device_column_troubleshooting(COLUMN_NAME) == nullptr &&
+              table_port_column_troubleshooting(PORT_COLUMN_MAC) == nullptr,
+          "plain columns have no troubleshooting");
+
     for (int column = 0; column < DEVICE_COLUMN_COUNT; column++)
     {
         check(table_device_column_name(column)[0] != '\0' &&
