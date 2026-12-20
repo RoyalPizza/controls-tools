@@ -9,7 +9,12 @@
   IPs or MACs, no logs or CSVs from a site. Examples use made-up names.
 - **No vendor documents.** Manuals and copied third-party sources stay out; link or name them.
 - **Read-only toward devices.** Tools only send Get services and discovery requests. No Set, no
-  Reset, no Forward_Open, nothing that writes to a device or takes one of its connections.
+  Reset, no Forward_Open, nothing that writes to a device or takes one of its connections, and
+  never any configuration change.
+  One exception, approved by the owner 2026-12-20: enip-scan may clear the Ethernet port
+  counters (Get_And_Clear, 0x4C, Ethernet Link attributes 4 and 5) of 1734-AENT/AENTR adapters,
+  only from a row's right-click menu or the Reset All button with its confirmation, and logs
+  the counts from just before.
 
 A collection of small Windows tools for controls work. Each tool is a folder with its own
 `build.bat`, `README.md`, `src/` and `third-party/`.

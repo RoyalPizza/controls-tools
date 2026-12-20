@@ -109,6 +109,8 @@ static void read_dlr(Reader& reader);
 static void read_connections(Reader& reader);
 static void read_modules(Reader& reader, const ProbeSettings& settings);
 static void note_failure(Reader& reader, const char* what, const CipReply* reply);
+static bool clear_counters(EnipSession& session, uint32_t instance, uint16_t attribute,
+                           int count, std::string& result);
 
 void probe_device(const std::string& name, const std::string& ip, const ProbeSettings& settings,
                   DeviceReport& report)
@@ -146,6 +148,56 @@ void probe_device(const std::string& name, const std::string& ip, const ProbeSet
     report.read_ms = (int)(GetTickCount64() - started);
     log_info("%s %s: read in %d ms, %d requests, %d failed", ip.c_str(), name.c_str(),
              report.read_ms, report.requests, report.failed_requests);
+}
+
+bool probe_clear_port_counters(const std::string& ip, const ProbeSettings& settings,
+                               std::string& result)
+{
+    EnipSession session;
+    if (!enip_open(session, ip, settings.timeout_ms, settings.trace))
+    {
+        result = "Not reset: " + session.error;
+        log_warning("%s: port counter reset: %s", ip.c_str(), session.error.c_str());
+        return false;
+    }
+
+    // How many ports: the class's max instance, as when reading.
+    std::vector<uint8_t> message;
+    cip_build_get_attribute(CIP_CLASS_ETHERNET_LINK, 0, CLASS_MAX_INSTANCE, message);
+    CipReply reply;
+    uint32_t ports = 0;
+    if (enip_request(session, message, reply) && reply.general_status == CIP_STATUS_SUCCESS)
+    {
+        CipReader bytes = cip_reader(reply.data);
+        ports = cip_read_u16(bytes);
+    }
+    if (ports < 1 || ports > MAX_LINK_INSTANCES)
+    {
+        enip_close(session);
+        result = "Not reset: the device didn't say how many ports it has";
+        log_warning("%s: port counter reset: no port count", ip.c_str());
+        return false;
+    }
+
+    bool all = true;
+    for (uint32_t instance = 1; instance <= ports && all; instance++)
+    {
+        all = clear_counters(session, instance, LINK_INTERFACE_COUNTERS, INTERFACE_COUNTER_COUNT,
+                             result) &&
+              clear_counters(session, instance, LINK_MEDIA_COUNTERS, MEDIA_COUNTER_COUNT, result);
+    }
+    enip_close(session);
+    if (all)
+    {
+        result = "Cleared " + std::to_string(ports) + (ports == 1 ? " port" : " ports");
+        log_info("%s: port counters cleared on %u ports", ip.c_str(), ports);
+    }
+    return all;
+}
+
+bool probe_is_point_adapter(const Identity& identity)
+{
+    return identity.valid && identity.product_name.rfind("1734-AENT", 0) == 0;
 }
 
 const char* probe_interface_counter_name(InterfaceCounter counter)
@@ -623,6 +675,41 @@ static void read_modules(Reader& reader, const ProbeSettings& settings)
             modules.pop_back();
         }
     }
+}
+
+// One Get_And_Clear. The counts it returns are what the counters held just before: logged, so
+// a reset never loses them.
+static bool clear_counters(EnipSession& session, uint32_t instance, uint16_t attribute,
+                           int count, std::string& result)
+{
+    std::vector<uint8_t> message;
+    cip_build_get_and_clear(instance, attribute, message);
+    CipReply reply;
+    const char* what = attribute == LINK_INTERFACE_COUNTERS ? "interface" : "media";
+    if (!enip_request(session, message, reply))
+    {
+        result = "Not reset: " + session.error;
+        log_warning("%s: port %u %s counter reset: %s", session.ip.c_str(), instance, what,
+                    session.error.c_str());
+        return false;
+    }
+    if (reply.general_status != CIP_STATUS_SUCCESS)
+    {
+        result = "Refused: " + cip_status_text(reply);
+        log_warning("%s: port %u %s counter reset refused: %s", session.ip.c_str(), instance,
+                    what, cip_status_text(reply).c_str());
+        return false;
+    }
+
+    std::string counts;
+    CipReader bytes = cip_reader(reply.data);
+    for (int i = 0; i < count; i++)
+    {
+        counts += " " + std::to_string(cip_read_u32(bytes));
+    }
+    log_info("%s: port %u %s counters before reset:%s", session.ip.c_str(), instance, what,
+             counts.c_str());
+    return true;
 }
 
 static void note_failure(Reader& reader, const char* what, const CipReply* reply)

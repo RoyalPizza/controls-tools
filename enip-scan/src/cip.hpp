@@ -12,6 +12,7 @@
 constexpr uint8_t CIP_GET_ATTRIBUTES_ALL = 0x01;
 constexpr uint8_t CIP_GET_ATTRIBUTE_SINGLE = 0x0E;
 constexpr uint8_t CIP_UNCONNECTED_SEND = 0x52;
+constexpr uint8_t CIP_GET_AND_CLEAR = 0x4C; // Ethernet Link counters: reply, then zero them
 constexpr uint8_t CIP_REPLY_BIT = 0x80;
 
 constexpr uint16_t CIP_CLASS_IDENTITY = 0x01;
@@ -53,6 +54,10 @@ struct CipReader
 // Builds Get_Attribute_Single on class/instance/attribute.
 void cip_build_get_attribute(uint16_t class_id, uint32_t instance, uint16_t attribute,
                              std::vector<uint8_t>& out);
+
+// Builds Get_And_Clear on an Ethernet Link counters attribute (4 or 5): the device replies
+// with the counters, then sets them to zero.
+void cip_build_get_and_clear(uint32_t instance, uint16_t attribute, std::vector<uint8_t>& out);
 
 // Builds Get_Attributes_All on class/instance.
 void cip_build_get_all(uint16_t class_id, uint32_t instance, std::vector<uint8_t>& out);

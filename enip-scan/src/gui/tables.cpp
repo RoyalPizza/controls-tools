@@ -72,8 +72,14 @@ constexpr ImGuiTableFlags DEVICE_SORT_FLAGS =
 static int device_sort_column = -1;
 static bool device_sort_descending = false;
 
+// A row's right-click menu asked for a counter reset (taken by gui_main after the frame).
+static bool reset_requested = false;
+static std::string reset_ip;
+static bool busy = false;
+
 static void setup_device_column(const char* title, int& column);
 static void setup_frozen();
+static void draw_row_menu(const DeviceReport& report);
 static void name_cells(const DeviceReport& report, bool problem);
 static void text_cell(const char* text, ImU32 color);
 static void number_cell(bool valid, uint64_t value, bool is_error);
@@ -107,6 +113,7 @@ void tables_draw_devices(const std::vector<const DeviceReport*>& reports,
     setup_device_column("Modules Not Answering or Faulted", column);
     setup_device_column("Serial", column);
     setup_device_column("First Error", column);
+    setup_device_column("Port Counter Reset", column);
     ImGui::TableHeadersRow();
 
     ImGuiTableSortSpecs* sort = ImGui::TableGetSortSpecs();
@@ -191,6 +198,9 @@ void tables_draw_devices(const std::vector<const DeviceReport*>& reports,
         }
         ImGui::TableNextColumn();
         text_cell(report->error.c_str(), colors.warning);
+        ImGui::TableNextColumn();
+        bool cleared = report->counter_reset.rfind("Cleared", 0) == 0;
+        text_cell(report->counter_reset.c_str(), cleared ? colors.ok : colors.fault);
     }
     ImGui::EndTable();
 }
@@ -340,6 +350,22 @@ void tables_set_device_sort(int column, bool descending)
     device_sort_descending = descending;
 }
 
+bool tables_take_reset_request(std::string& ip)
+{
+    if (!reset_requested)
+    {
+        return false;
+    }
+    reset_requested = false;
+    ip = reset_ip;
+    return true;
+}
+
+void tables_set_busy(bool is_busy)
+{
+    busy = is_busy;
+}
+
 bool tables_text_matches(const DeviceReport& report, const TableFilter& filter)
 {
     if (filter.text.empty())
@@ -379,10 +405,45 @@ static void name_cells(const DeviceReport& report, bool problem)
     {
         ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, theme_colors().fault_row);
     }
+    // The name is a selectable spanning the row, so the whole row takes the right click.
     ImGui::TableNextColumn();
-    ImGui::TextUnformatted(report.name.empty() ? "-" : report.name.c_str());
+    ImGui::PushID(ImGui::TableGetRowIndex());
+    ImGui::Selectable(report.name.empty() ? "-" : report.name.c_str(), false,
+                      ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap);
+    if (ImGui::BeginPopupContextItem("row menu"))
+    {
+        draw_row_menu(report);
+        ImGui::EndPopup();
+    }
+    ImGui::PopID();
     ImGui::TableNextColumn();
     ImGui::TextUnformatted(report.ip.c_str());
+}
+
+static void draw_row_menu(const DeviceReport& report)
+{
+    std::string title = (report.name.empty() ? report.ip : report.name + "  " + report.ip);
+    ImGui::TextDisabled("%s", title.c_str());
+    ImGui::Separator();
+    bool adapter = probe_is_point_adapter(report.identity);
+    if (ImGui::MenuItem("Reset Port Counters", nullptr, false, adapter && !busy))
+    {
+        reset_requested = true;
+        reset_ip = report.ip;
+    }
+    if (!adapter && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    {
+        ImGui::SetTooltip("Only for 1734-AENT and 1734-AENTR adapters.");
+    }
+    else if (busy && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    {
+        ImGui::SetTooltip("Wait for the refresh to finish.");
+    }
+    else if (ImGui::IsItemHovered())
+    {
+        ImGui::SetTooltip("Sets this adapter's Ethernet port counters to zero, then reads every\n"
+                          "device again. The counts from just before go to enip-scan.log.");
+    }
 }
 
 static void text_cell(const char* text, ImU32 color)

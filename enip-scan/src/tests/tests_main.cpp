@@ -164,6 +164,10 @@ static void test_paths()
     check_bytes(message, { 0x0E, 0x04, 0x20, 0x6B, 0x25, 0x00, 0x34, 0x12, 0x30, 0x01 },
                 "16-bit instance with pad byte");
 
+    cip_build_get_and_clear(2, 5, message);
+    check_bytes(message, { 0x4C, 0x03, 0x20, 0xF6, 0x24, 0x02, 0x30, 0x05 },
+                "Get_And_Clear Ethernet Link 2 media counters");
+
     cip_build_get_attribute(CIP_CLASS_ETHERNET_LINK, 0, 2, message);
     check_bytes(message, { 0x0E, 0x03, 0x20, 0xF6, 0x24, 0x00, 0x30, 0x02 },
                 "class attribute (instance 0)");
@@ -384,11 +388,13 @@ static void fill_sort_device(DeviceReport& report, int rank)
     const int bad_modules[] = { 0, 1, 2 };
     const uint32_t serials[] = { 0x10, 0x20, 0xF0000000 };
     const char* errors[] = { "a: no reply", "B: refused", "c: closed" };
+    const char* resets[] = { "Cleared 2 ports", "not reset: no reply", "Refused: 0x08" };
 
     report.name = names[rank];
     report.ip = ips[rank];
     report.result = results[rank];
     report.error = errors[rank];
+    report.counter_reset = resets[rank];
     report.identity.valid = true;
     report.identity.product_name = products[rank];
     report.identity.revision_major = majors[rank];

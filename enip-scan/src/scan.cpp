@@ -309,10 +309,16 @@ static DWORD WINAPI scan_thread(LPVOID parameter)
         {
             break;
         }
+        const DeviceEntry& device = scan->devices[index];
         ProbeSettings settings = scan->probe;
-        settings.slots = scan->devices[index].slots;
-        probe_device(scan->devices[index].name, scan->devices[index].ip, settings,
-                     scan->reports[index]);
+        settings.slots = device.slots;
+        std::string reset;
+        if (device.reset_counters)
+        {
+            probe_clear_port_counters(device.ip, settings, reset);
+        }
+        probe_device(device.name, device.ip, settings, scan->reports[index]);
+        scan->reports[index].counter_reset = reset;
         InterlockedExchange(&scan->finished[index], 1);
         InterlockedIncrement(&scan->done);
         PostMessageW(scan->notify, scan->notify_message, 0, 0);

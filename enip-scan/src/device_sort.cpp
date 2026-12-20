@@ -122,6 +122,8 @@ static SortKey sort_key(const DeviceReport& report, int column)
             return number_key(identity.valid, (double)identity.serial);
         case COLUMN_FIRST_ERROR:
             return text_key(report.error);
+        case COLUMN_COUNTER_RESET:
+            return text_key(report.counter_reset);
         case COLUMN_COUNTERS:
         case DEVICE_COLUMN_COUNT:
             break;

@@ -7,6 +7,9 @@
 //   --refresh    start a refresh straight away
 //   --sort <column> [--descending]
 //                sort the devices table by that column (0 = Name), as a header click would
+//   --test-click <x> <y> <left|right> <ms>
+//                a mouse click at window pixel x, y, ms after the first results show
+//                (repeatable; for checking menus and buttons)
 //   --screenshot <out.bmp> [--page devices|ports|modules] [--delay <ms>]
 //                save the window after the delay and quit (for checking the UI)
 #include "enip.hpp"
@@ -62,6 +65,17 @@ enum class Page
     MODULES,
 };
 
+// A scripted click (--test-click).
+struct TestClick
+{
+    float x = 0.0f;
+    float y = 0.0f;
+    int button = 0; // ImGuiMouseButton
+    ULONGLONG after_ms = 0;
+    bool pressed = false;
+    bool done = false;
+};
+
 // One Find devices result.
 struct FoundDevice
 {
@@ -94,8 +108,11 @@ struct Gui
 
     Scan scan;
     bool have_results = false;
-    int refresh_count = 0; // the tables get a new ID per refresh, so columns fit the new data
-    std::vector<const DeviceReport*> shown; // finished reports, in device-list order
+    // The last finished refresh. It stays on screen while the next one reads, and the tables
+    // keep their sort, scroll and column widths, so a refresh only changes the numbers.
+    std::vector<DeviceReport> results;
+    std::vector<const DeviceReport*> shown; // into results, in device-list order
+    bool open_reset_all = false;
     std::string saved_folder;
     std::string status;
     bool status_is_error = false;
@@ -111,6 +128,8 @@ struct Gui
     std::string find_status;
 
     bool refresh_at_start = false;
+    std::vector<TestClick> test_clicks;
+    ULONGLONG results_at = 0; // when the first results showed, for test clicks
     std::string screenshot_path;
     ULONGLONG screenshot_at = 0;
 };
@@ -129,7 +148,9 @@ static void destroy_render_target();
 static void setup_imgui();
 static ImFont* add_font_file(const char* name, bool merge, const ImWchar* ranges);
 static void load_devices();
-static void start_refresh();
+static void start_refresh(const std::vector<std::string>& reset_ips);
+static void adapter_ips(std::vector<std::string>& out);
+static void draw_reset_all_window();
 static void on_scan_progress();
 static void collect_shown();
 static void run_frame();
@@ -196,7 +217,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     load_devices();
     if (gui.refresh_at_start)
     {
-        start_refresh();
+        start_refresh({});
     }
 
     // Main loop: messages, then a frame. Sleeps when nothing changes.
@@ -344,6 +365,21 @@ static bool read_command_line()
         {
             sort_column = atoi(next.c_str());
             i++;
+        }
+        else if (argument == "--test-click" && i + 4 < count)
+        {
+            std::string values[4];
+            for (int j = 0; j < 4; j++)
+            {
+                utf8_from_wide(arguments[i + 1 + j], values[j]);
+            }
+            TestClick click;
+            click.x = (float)atof(values[0].c_str());
+            click.y = (float)atof(values[1].c_str());
+            click.button = values[2] == "right" ? ImGuiMouseButton_Right : ImGuiMouseButton_Left;
+            click.after_ms = (ULONGLONG)atoi(values[3].c_str());
+            gui.test_clicks.push_back(click);
+            i += 4;
         }
         else if (argument == "--descending")
         {
@@ -507,22 +543,27 @@ static void load_devices()
     snprintf(gui.find_range, sizeof(gui.find_range), "%s", gui.list.find_range.c_str());
 }
 
-static void start_refresh()
+// Reads every device; the ones in reset_ips get their port counters zeroed just before.
+static void start_refresh(const std::vector<std::string>& reset_ips)
 {
     if (gui.scan.running)
     {
         return;
     }
     load_devices(); // pick up edits made since the last refresh
+    for (DeviceEntry& device : gui.list.devices)
+    {
+        for (const std::string& ip : reset_ips)
+        {
+            device.reset_counters = device.reset_counters || device.ip == ip;
+        }
+    }
     if (gui.list.devices.empty())
     {
         gui.status = "No devices in devices.ini. Use Find devices, or add [device] sections.";
         gui.status_is_error = true;
         return;
     }
-    gui.shown.clear();
-    gui.saved_folder.clear();
-    gui.have_results = true;
     gui.status_is_error = false;
     if (!scan_start(gui.scan, gui.list, gui.hwnd, SCAN_PROGRESS_MESSAGE))
     {
@@ -531,32 +572,50 @@ static void start_refresh()
     }
 }
 
-// Rows aren't shown until every device is read: tables filled row by row resize their columns
-// on every row.
+// The new results replace the old ones all at once, when every device is read: tables filled
+// row by row would resize their columns on every row.
 static void on_scan_progress()
 {
     if (!scan_check_finished(gui.scan))
     {
         return;
     }
+    if (gui.results_at == 0)
+    {
+        gui.results_at = GetTickCount64();
+    }
+    gui.results = std::move(gui.scan.reports);
+    gui.scan.reports.clear();
     collect_shown();
-    gui.refresh_count++;
+    gui.have_results = true;
+    gui.saved_folder.clear();
 
     std::string folder;
     bool saved = report_save(gui.app_folder + SNAPSHOTS_FOLDER_NAME, gui.scan.started_time,
-                             gui.scan.reports, folder);
+                             gui.results, folder);
     int answered = 0;
     int problems = 0;
-    for (const DeviceReport& report : gui.scan.reports)
+    int resets_asked = 0;
+    int resets_done = 0;
+    for (size_t i = 0; i < gui.results.size(); i++)
     {
+        const DeviceReport& report = gui.results[i];
         answered += report.result != ProbeResult::NO_ANSWER ? 1 : 0;
         problems += probe_has_problem(report) ? 1 : 0;
+        resets_asked += gui.scan.devices[i].reset_counters ? 1 : 0;
+        resets_done += report.counter_reset.rfind("Cleared", 0) == 0 ? 1 : 0;
     }
-    char text[256];
+    char text[320];
     snprintf(text, sizeof(text), "Refreshed %s: %d devices, %d answered, %d with problems, %.1f s.",
-             report_time_text(gui.scan.started_time).c_str(), (int)gui.scan.reports.size(),
+             report_time_text(gui.scan.started_time).c_str(), (int)gui.results.size(),
              answered, problems, (double)gui.scan.elapsed_ms / 1000.0);
     gui.status = text;
+    if (resets_asked > 0)
+    {
+        snprintf(text, sizeof(text), " Port counters reset on %d of %d adapters.", resets_done,
+                 resets_asked);
+        gui.status += text;
+    }
     gui.status_is_error = !saved;
     if (saved)
     {
@@ -568,15 +627,24 @@ static void on_scan_progress()
     }
 }
 
-// The reports that are finished, in list order (rows appear as devices answer).
 static void collect_shown()
 {
     gui.shown.clear();
-    for (size_t i = 0; i < gui.scan.reports.size(); i++)
+    for (const DeviceReport& report : gui.results)
     {
-        if (InterlockedCompareExchange(&gui.scan.finished[i], 0, 0) != 0)
+        gui.shown.push_back(&report);
+    }
+}
+
+// The IPs of every 1734-AENT/AENTR in the last results.
+static void adapter_ips(std::vector<std::string>& out)
+{
+    out.clear();
+    for (const DeviceReport& report : gui.results)
+    {
+        if (probe_is_point_adapter(report.identity))
         {
-            gui.shown.push_back(&gui.scan.reports[i]);
+            out.push_back(report.ip);
         }
     }
 }
@@ -585,6 +653,21 @@ static void run_frame()
 {
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
+    // --test-click: pressed on one frame, released on the next, as a person's click.
+    for (TestClick& click : gui.test_clicks)
+    {
+        if (click.done || gui.results_at == 0 ||
+            GetTickCount64() < gui.results_at + click.after_ms)
+        {
+            continue;
+        }
+        ImGuiIO& io = ImGui::GetIO();
+        io.AddMousePosEvent(click.x, click.y);
+        io.AddMouseButtonEvent(click.button, !click.pressed);
+        click.done = click.pressed;
+        click.pressed = true;
+        break;
+    }
     ImGui::NewFrame();
 
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -598,12 +681,21 @@ static void run_frame()
                        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x,
                               viewport->WorkPos.y + viewport->WorkSize.y),
                        gui.dpi_scale);
+    tables_set_busy(gui.scan.running);
     draw_toolbar();
     draw_page_tabs();
     draw_page();
     draw_status_bar();
     draw_find_window();
+    draw_reset_all_window();
     ImGui::End();
+
+    std::string reset_ip;
+    if (tables_take_reset_request(reset_ip))
+    {
+        log_info("port counter reset asked for %s", reset_ip.c_str());
+        start_refresh({ reset_ip });
+    }
 
     ImGui::Render();
     const float clear[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
@@ -634,7 +726,7 @@ static void draw_toolbar()
     ImGui::BeginDisabled(gui.scan.running);
     if (ImGui::Button(gui.scan.running ? "Reading..." : "Refresh"))
     {
-        start_refresh();
+        start_refresh({});
     }
     ImGui::SameLine();
     if (ImGui::Button("Find devices..."))
@@ -654,6 +746,15 @@ static void draw_toolbar()
         open_path(gui.saved_folder);
     }
     ImGui::EndDisabled();
+    ImGui::SameLine();
+    std::vector<std::string> adapters;
+    adapter_ips(adapters);
+    ImGui::BeginDisabled(gui.scan.running || adapters.empty());
+    if (ImGui::Button("Reset All AENTR Port Counters..."))
+    {
+        gui.open_reset_all = true;
+    }
+    ImGui::EndDisabled();
 
     ImGui::SameLine(0.0f, 24.0f * gui.dpi_scale);
     ImGui::Checkbox("Only problems", &gui.filter.only_problems);
@@ -667,9 +768,13 @@ static void draw_toolbar()
 
     if (gui.scan.running)
     {
+        int done = (int)InterlockedCompareExchange(&gui.scan.done, 0, 0);
+        int total = (int)gui.scan.devices.size();
+        char text[64];
+        snprintf(text, sizeof(text), "%d of %d devices read", done, total);
         ImGui::SameLine(0.0f, 24.0f * gui.dpi_scale);
-        ImGui::Text("%d of %d read", (int)InterlockedCompareExchange(&gui.scan.done, 0, 0),
-                    (int)gui.scan.devices.size());
+        ImGui::ProgressBar(total > 0 ? (float)done / (float)total : 0.0f,
+                           ImVec2(200.0f * gui.dpi_scale, 0.0f), text);
     }
 }
 
@@ -700,16 +805,10 @@ static void draw_page()
 {
     float status_height = ImGui::GetFrameHeightWithSpacing();
     ImGui::BeginChild("page", ImVec2(0.0f, -status_height), ImGuiChildFlags_Borders);
-    if (gui.scan.running)
+    if (!gui.have_results && gui.scan.running)
     {
-        int done = (int)InterlockedCompareExchange(&gui.scan.done, 0, 0);
-        int total = (int)gui.scan.devices.size();
-        char text[64];
-        snprintf(text, sizeof(text), "%d of %d devices read", done, total);
         ImGui::Spacing();
         ImGui::TextUnformatted("Reading every device once...");
-        ImGui::ProgressBar(total > 0 ? (float)done / (float)total : 0.0f,
-                           ImVec2(-1.0f, 0.0f), text);
     }
     else if (!gui.have_results)
     {
@@ -725,7 +824,6 @@ static void draw_page()
     }
     else
     {
-        ImGui::PushID(gui.refresh_count);
         switch (gui.page)
         {
             case Page::DEVICES:
@@ -738,7 +836,6 @@ static void draw_page()
                 tables_draw_modules(gui.shown, gui.filter);
                 break;
         }
-        ImGui::PopID();
     }
     ImGui::EndChild();
 }
@@ -758,6 +855,44 @@ static void draw_status_bar()
     ImGui::PushStyleColor(ImGuiCol_Text, gui.status_is_error ? colors.warning : colors.hint);
     ImGui::TextUnformatted(text.c_str());
     ImGui::PopStyleColor();
+}
+
+// Asks before zeroing the port counters of every 1734-AENT/AENTR from the last refresh.
+static void draw_reset_all_window()
+{
+    if (gui.open_reset_all)
+    {
+        ImGui::OpenPopup("Reset All AENTR Port Counters");
+        gui.open_reset_all = false;
+    }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing,
+                            ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal("Reset All AENTR Port Counters", nullptr,
+                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
+    {
+        return;
+    }
+    std::vector<std::string> adapters;
+    adapter_ips(adapters);
+    ImGui::Text("Set the Ethernet port counters of %d 1734-AENT/AENTR adapters to zero,",
+                (int)adapters.size());
+    ImGui::TextUnformatted("then read every device again.");
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Only the port counters (FCS, alignment, collisions, errors, traffic).");
+    ImGui::TextUnformatted("The counts from just before are written to enip-scan.log.");
+    ImGui::Spacing();
+    if (ImGui::Button("Reset Port Counters"))
+    {
+        log_info("port counter reset asked for all %d adapters", (int)adapters.size());
+        start_refresh(adapters);
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel"))
+    {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
 }
 
 static void draw_find_window()

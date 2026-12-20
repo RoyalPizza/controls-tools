@@ -135,6 +135,7 @@ struct DeviceReport
     std::array<ReadValue, CONNECTION_COUNTER_COUNT> connections = {};
     ReadValue cpu; // Connection Manager attribute 11 (vendor's CPU utilization), raw
     std::vector<ModuleSlot> modules;
+    std::string counter_reset; // this refresh's port counter reset: "", "Cleared 2 ports", why not
 };
 
 struct ProbeSettings
@@ -149,6 +150,15 @@ struct ProbeSettings
 // Reads one device. Never fails outright: what went wrong is in the report.
 void probe_device(const std::string& name, const std::string& ip, const ProbeSettings& settings,
                   DeviceReport& report);
+
+// Zeroes the interface and media counters of every Ethernet port (CIP Get_And_Clear, the one
+// thing this program changes on a device). The counts from just before are logged. Returns
+// true if every port's counters were cleared; result says what happened either way.
+bool probe_clear_port_counters(const std::string& ip, const ProbeSettings& settings,
+                               std::string& result);
+
+// True for a 1734-AENT or 1734-AENTR adapter (the only devices whose counters we reset).
+bool probe_is_point_adapter(const Identity& identity);
 
 // Column names for the counters, for tables and CSV.
 const char* probe_interface_counter_name(InterfaceCounter counter);

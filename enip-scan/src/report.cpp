@@ -80,6 +80,7 @@ std::string report_devices_csv(const std::vector<DeviceReport>& reports)
     add_text(row, "Read Time (ms)");
     add_text(row, "Requests");
     add_text(row, "Failed Requests");
+    add_text(row, "Port Counter Reset");
     end_row(row, out);
 
     for (const DeviceReport& report : reports)
@@ -148,6 +149,7 @@ std::string report_devices_csv(const std::vector<DeviceReport>& reports)
         add_number(row, (uint64_t)report.read_ms);
         add_number(row, (uint64_t)report.requests);
         add_number(row, (uint64_t)report.failed_requests);
+        add_text(row, report.counter_reset);
         end_row(row, out);
     }
     return out;

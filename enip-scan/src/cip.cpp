@@ -102,6 +102,12 @@ void cip_build_get_attribute(uint16_t class_id, uint32_t instance, uint16_t attr
     out.insert(out.end(), path.begin(), path.end());
 }
 
+void cip_build_get_and_clear(uint32_t instance, uint16_t attribute, std::vector<uint8_t>& out)
+{
+    cip_build_get_attribute(CIP_CLASS_ETHERNET_LINK, instance, attribute, out);
+    out[0] = CIP_GET_AND_CLEAR;
+}
+
 void cip_build_get_all(uint16_t class_id, uint32_t instance, std::vector<uint8_t>& out)
 {
     std::vector<uint8_t> path;

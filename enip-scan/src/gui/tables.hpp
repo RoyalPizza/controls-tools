@@ -28,5 +28,12 @@ void tables_draw_modules(const std::vector<const DeviceReport*>& reports,
 // -1 for devices.ini order.
 void tables_set_device_sort(int column, bool descending);
 
+// Right-clicking a row opens a menu with Reset Port Counters (1734-AENT/AENTR only). Returns
+// true once per pick, with the device's IP.
+bool tables_take_reset_request(std::string& ip);
+
+// While a refresh runs, the row menu's actions are greyed out.
+void tables_set_busy(bool busy);
+
 // True if the device passes the filter's text.
 bool tables_text_matches(const DeviceReport& report, const TableFilter& filter);

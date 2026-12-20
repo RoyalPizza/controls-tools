@@ -14,6 +14,9 @@ The fakes:
     127.0.0.4  AENTR in ring fault, FCS and alignment errors on port 2, half duplex port 1
     127.0.0.5  nothing listens (a device that doesn't answer)
     127.0.0.6  a drive: one port, no DLR object, no Connection Manager counters, no backplane
+
+Get_And_Clear (0x4C) on the Ethernet Link counters returns them and sets them to zero, as an
+adapter's would.
 """
 
 import socket
@@ -36,6 +39,7 @@ OBJECT_DOES_NOT_EXIST = 0x16
 
 GET_ATTRIBUTES_ALL = 0x01
 GET_ATTRIBUTE_SINGLE = 0x0E
+GET_AND_CLEAR = 0x4C
 UNCONNECTED_SEND = 0x52
 
 SUPERVISOR_IP = 0  # a switch as supervisor may report no IP
@@ -237,6 +241,15 @@ def answer(device, request):
         if path["class"] == 0x01 and path["instance"] == 1:
             return reply(service, SUCCESS, device["identity"])
         return reply(service, SERVICE_NOT_SUPPORTED)
+
+    if service == GET_AND_CLEAR and path["class"] == 0xF6 and path["attribute"] in (4, 5):
+        value = attribute_value(device, 0xF6, path["instance"], path["attribute"])
+        if isinstance(value, int):
+            return reply(service, value)
+        key = "interface" if path["attribute"] == 4 else "media"
+        counters = device["ports"][path["instance"] - 1][key]
+        counters[:] = [0] * len(counters)
+        return reply(service, SUCCESS, value)
 
     if service == GET_ATTRIBUTE_SINGLE:
         value = attribute_value(device, path["class"], path["instance"], path["attribute"])
