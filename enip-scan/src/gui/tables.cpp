@@ -101,8 +101,8 @@ struct SortKey
     std::string text;
 };
 
-// The devices table's sort, kept here because the table gets a new ID as rows arrive (so its
-// columns re-fit) and ImGui's own sort state would reset with it.
+// The devices table's sort, kept here because the table gets a new ID after each refresh (so
+// its columns fit the new data) and ImGui's own sort state would reset with it.
 static int device_sort_column = -1;
 static bool device_sort_descending = false;
 

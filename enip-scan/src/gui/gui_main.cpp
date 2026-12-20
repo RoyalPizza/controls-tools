@@ -94,6 +94,7 @@ struct Gui
 
     Scan scan;
     bool have_results = false;
+    int refresh_count = 0; // the tables get a new ID per refresh, so columns fit the new data
     std::vector<const DeviceReport*> shown; // finished reports, in device-list order
     std::string saved_folder;
     std::string status;
@@ -530,13 +531,16 @@ static void start_refresh()
     }
 }
 
+// Rows aren't shown until every device is read: tables filled row by row resize their columns
+// on every row.
 static void on_scan_progress()
 {
-    collect_shown();
     if (!scan_check_finished(gui.scan))
     {
         return;
     }
+    collect_shown();
+    gui.refresh_count++;
 
     std::string folder;
     bool saved = report_save(gui.app_folder + SNAPSHOTS_FOLDER_NAME, gui.scan.started_time,
@@ -607,8 +611,7 @@ static void run_frame()
     gui.context->ClearRenderTargetView(gui.render_target, clear);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 
-    if (!gui.screenshot_path.empty() && GetTickCount64() >= gui.screenshot_at &&
-        !gui.scan.running)
+    if (!gui.screenshot_path.empty() && GetTickCount64() >= gui.screenshot_at)
     {
         save_screenshot();
         gui.screenshot_path.clear();
@@ -697,7 +700,18 @@ static void draw_page()
 {
     float status_height = ImGui::GetFrameHeightWithSpacing();
     ImGui::BeginChild("page", ImVec2(0.0f, -status_height), ImGuiChildFlags_Borders);
-    if (!gui.have_results)
+    if (gui.scan.running)
+    {
+        int done = (int)InterlockedCompareExchange(&gui.scan.done, 0, 0);
+        int total = (int)gui.scan.devices.size();
+        char text[64];
+        snprintf(text, sizeof(text), "%d of %d devices read", done, total);
+        ImGui::Spacing();
+        ImGui::TextUnformatted("Reading every device once...");
+        ImGui::ProgressBar(total > 0 ? (float)done / (float)total : 0.0f,
+                           ImVec2(-1.0f, 0.0f), text);
+    }
+    else if (!gui.have_results)
     {
         ImGui::TextUnformatted("Press Refresh to read every device in devices.ini once.");
         ImGui::Spacing();
@@ -711,8 +725,7 @@ static void draw_page()
     }
     else
     {
-        // A new ID as rows arrive, so the columns fit what's in them now.
-        ImGui::PushID((int)gui.shown.size());
+        ImGui::PushID(gui.refresh_count);
         switch (gui.page)
         {
             case Page::DEVICES:

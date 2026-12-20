@@ -11,7 +11,7 @@ Read-only: it only sends Get requests. It uses none of a device's I/O connection
 3. **Find devices...**: give a range (`10.1.1.1-254` or `10.1.1.0/24`), Search, **Add selected**.
    Or type `[device]` sections into `devices.ini` (**Edit devices.ini**). Add `name =` so the
    tables show your names.
-4. **Refresh.** Rows come in as each device answers. Red rows have something wrong. On the
+4. **Refresh.** A progress bar shows while it reads; the tables appear when it is done. Red rows have something wrong. On the
    Devices table, click a column header to sort by it; click again to reverse, a third time for
    the devices.ini order.
 5. The CSV files are in `snapshots\<date_time>\` next to the exe (**Open CSV folder**). Every refresh
