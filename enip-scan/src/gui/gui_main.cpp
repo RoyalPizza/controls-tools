@@ -14,6 +14,7 @@
 //                save the window after the delay and quit (for checking the UI)
 #include "enip.hpp"
 #include "file.hpp"
+#include "gui/details_view.hpp"
 #include "gui/tables.hpp"
 #include "gui/theme.hpp"
 #include "log.hpp"
@@ -51,6 +52,7 @@ constexpr const char* LOG_FILE_NAME = "enip-scan.log";
 constexpr const char* PREVIOUS_LOG_FILE_NAME = "enip-scan.previous.log";
 constexpr const char* SNAPSHOTS_FOLDER_NAME = "snapshots\\";
 constexpr UINT SCAN_PROGRESS_MESSAGE = WM_APP + 1;
+constexpr UINT DETAILS_MESSAGE = WM_APP + 2;
 constexpr int IDLE_FRAMES_BEFORE_WAIT = 3;
 constexpr UINT SWAP_CHAIN_BUFFERS = 2;
 constexpr DWORD OCCLUDED_SLEEP_MS = 50;
@@ -152,6 +154,7 @@ struct Gui
     std::vector<DeviceReport> results;
     std::vector<const DeviceReport*> shown; // into results, in device-list order
     bool open_reset_all = false;
+    DetailsView details;
     std::string saved_folder;
     std::string status;
     bool status_is_error = false;
@@ -329,6 +332,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
     }
 
     scan_wait(gui.scan);
+    details_view_shutdown(gui.details);
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
@@ -449,6 +453,10 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
 
         case SCAN_PROGRESS_MESSAGE:
             on_scan_progress();
+            return 0;
+
+        case DETAILS_MESSAGE:
+            details_view_on_message(gui.details);
             return 0;
 
         case WM_SYSCOMMAND:
@@ -835,6 +843,20 @@ static void run_frame()
     draw_reset_all_window();
     draw_about();
     ImGui::End();
+    details_view_draw(gui.details, gui.dpi_scale, gui.hwnd, DETAILS_MESSAGE);
+
+    std::string details_ip;
+    if (tables_take_details_request(details_ip))
+    {
+        for (const DeviceReport& report : gui.results)
+        {
+            if (report.ip == details_ip)
+            {
+                details_view_open(gui.details, report, gui.list.probe, gui.hwnd,
+                                  DETAILS_MESSAGE);
+            }
+        }
+    }
 
     std::string reset_ip;
     if (tables_take_reset_request(reset_ip))

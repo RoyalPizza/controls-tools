@@ -19,14 +19,20 @@ changes configuration.
    Troubleshooting section: what is normal, likely causes, and how to tell them apart.
 5. Refresh again any time: the tables stay on screen (with your sort) and only the numbers
    change, so you can watch a counter.
-6. **Resetting port counters** (FCS, alignment, collisions, errors, traffic), 1734-AENTR
+6. **Details:** right-click a row and pick **Details...**, or double-click it: one window with
+   everything about that device, plus what only that kind of device can tell. So far, for a
+   1734-AENTR: the fault cause of every point of its POINT Guard safety modules (IB8S inputs
+   and test outputs, OB8S, OBV2S, IE4S), read through the backplane as 1734-UM013 Appendix B
+   describes (discrepancy, short circuit, overload...). Read when the window opens, not on
+   Refresh.
+7. **Resetting port counters** (FCS, alignment, collisions, errors, traffic), 1734-AENTR
    adapters and 843ES safety encoders only: right-click a row and pick **Reset Port
    Counters**, or use **Reset All Port Counters...** (it asks first). These are statistics:
    no setting or configuration changes and I/O keeps running. The device is read again
    straight after, and the
    counts from just before go to `enip-scan.log`. The connection counters (Open Requests, Open
    Rejects, Connection Timeouts) can't be reset this way; they reset when the adapter restarts.
-7. The CSV files are in `snapshots\<date_time>\` next to the exe (**Open CSV folder**). Every refresh
+8. The CSV files are in `snapshots\<date_time>\` next to the exe (**Open CSV folder**). Every refresh
    gets its own folder, so you can compare two in Excel.
 
 `enip-scan.log` next to the exe logs every error. With `trace = yes` in `devices.ini` (the default

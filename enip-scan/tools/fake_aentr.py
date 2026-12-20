@@ -10,7 +10,9 @@ a rack slot, and ListIdentity over UDP.
 
 The fakes:
     127.0.0.2  healthy AENTR, 14 modules, ring normal
-    127.0.0.3  AENTR with slot 5 not answering, thousands of open rejects, faulted connection
+    127.0.0.3  AENTR with slot 5 not answering, thousands of open rejects, faulted connection,
+               and safety faults: slot 4 test output 1 overload, slot 6 Pt02 discrepancy,
+               slot 9 Pt00 short circuit
     127.0.0.4  AENTR in ring fault, FCS and alignment errors on port 2, half duplex port 1
     127.0.0.5  nothing listens (a device that doesn't answer)
     127.0.0.6  a drive: one port, no DLR object, no Connection Manager counters, no backplane
@@ -62,8 +64,33 @@ def identity_bytes(vendor, device_type, product_code, major, minor, status, seri
                        serial) + short_string(name)
 
 
-def module(name, code, serial, status=0x0065):
-    return {"identity": identity_bytes(1, 7, code, 3, 11, status, serial, name)}
+# POINT Guard diagnostic objects (1734-UM013 Tables 25-27): class -> (attribute, points).
+SAFETY_OBJECTS = {
+    "1734-IB8S": {0x3D: (0x6E, 8), 0x09: (0x76, 4)},
+    "1734-OB8S": {0x3B: (0x6E, 8)},
+}
+
+
+def module(name, code, serial, status=0x0065, faults=None):
+    """faults: {(class, instance): code} for safety modules; every other point reads 0."""
+    return {"identity": identity_bytes(1, 7, code, 3, 11, status, serial, name), "name": name,
+            "faults": faults or {}}
+
+
+def safety_point(slot_module, class_id, instance, attribute):
+    """A safety module point's fault cause byte, or a CIP error status number."""
+    for catalog, objects in SAFETY_OBJECTS.items():
+        if not slot_module["name"].startswith(catalog):
+            continue
+        if class_id not in objects:
+            return PATH_DESTINATION_UNKNOWN
+        expected_attribute, points = objects[class_id]
+        if attribute != expected_attribute:
+            return ATTRIBUTE_NOT_SUPPORTED
+        if instance < 1 or instance > points:
+            return OBJECT_DOES_NOT_EXIST
+        return bytes([slot_module["faults"].get((class_id, instance), 0)])
+    return PATH_DESTINATION_UNKNOWN
 
 
 def port(speed=100, flags=0x0F, mac="5C88160AA001", label="Port 1", interface=None, media=None):
@@ -102,6 +129,11 @@ def make_devices():
     }
     faulted_rack = rack_mixed()
     faulted_rack[4] = None  # slot 5 doesn't answer through the backplane
+    # Safety faults: slot 4 IB8S test output 1 overloaded, slot 6 IB8S Pt02 discrepancy,
+    # slot 9 OB8S Pt00 short circuit.
+    faulted_rack[3] = module("1734-IB8S/B", 0x30, 0x300, faults={(0x09, 2): 2})
+    faulted_rack[5] = module("1734-IB8S/B", 0x30, 0x302, faults={(0x3D, 3): 4})
+    faulted_rack[8] = module("1734-OB8S/B", 0x31, 0x402, faults={(0x3B, 1): 3})
     bad_card = {
         "ip": "127.0.0.3",
         "identity": identity_bytes(1, 12, 196, 7, 14, 0x0025, 0xC0FFEE03, "1734-AENTR/C Ethernet Adapter"),
@@ -246,6 +278,13 @@ def answer(device, request):
             return reply(service, CONNECTION_FAILURE, extended=(0x0204,))
         if embedded[0] == GET_ATTRIBUTES_ALL:
             return reply(GET_ATTRIBUTES_ALL, SUCCESS, slots[slot - 1]["identity"])
+        if embedded[0] == GET_ATTRIBUTE_SINGLE:
+            inner = parse_path(embedded[2:2 + embedded[1] * 2])
+            value = safety_point(slots[slot - 1], inner["class"], inner["instance"],
+                                 inner["attribute"])
+            if isinstance(value, int):
+                return reply(GET_ATTRIBUTE_SINGLE, value)
+            return reply(GET_ATTRIBUTE_SINGLE, SUCCESS, value)
         return reply(embedded[0], SERVICE_NOT_SUPPORTED)
 
     if service == GET_ATTRIBUTES_ALL:

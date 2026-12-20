@@ -39,6 +39,8 @@ static TableSort sorts[3];
 // A row's right-click menu asked for a counter reset (taken by gui_main after the frame).
 static bool reset_requested = false;
 static std::string reset_ip;
+static bool details_requested = false;
+static std::string details_ip;
 static bool busy = false;
 
 static void setup_columns(TableKind kind, int count);
@@ -296,6 +298,17 @@ void tables_set_sort(TableKind kind, int column, bool descending)
     sort.descending = descending;
 }
 
+bool tables_take_details_request(std::string& ip)
+{
+    if (!details_requested)
+    {
+        return false;
+    }
+    details_requested = false;
+    ip = details_ip;
+    return true;
+}
+
 bool tables_take_reset_request(std::string& ip)
 {
     if (!reset_requested)
@@ -500,7 +513,13 @@ static void name_cells(const DeviceReport& report, bool problem)
     ImGui::TableNextColumn();
     ImGui::PushID(ImGui::TableGetRowIndex());
     ImGui::Selectable(report.name.empty() ? "-" : report.name.c_str(), false,
-                      ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap);
+                      ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap |
+                          ImGuiSelectableFlags_AllowDoubleClick);
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+    {
+        details_requested = true;
+        details_ip = report.ip;
+    }
     if (ImGui::BeginPopupContextItem("row menu"))
     {
         draw_row_menu(report);
@@ -516,6 +535,17 @@ static void draw_row_menu(const DeviceReport& report)
     std::string title = (report.name.empty() ? report.ip : report.name + "  " + report.ip);
     ImGui::TextDisabled("%s", title.c_str());
     ImGui::Separator();
+    if (ImGui::MenuItem("Details..."))
+    {
+        details_requested = true;
+        details_ip = report.ip;
+    }
+    if (ImGui::IsItemHovered())
+    {
+        ImGui::SetTooltip("Everything about this device in one window, plus what only this kind\n"
+                          "of device can tell (POINT Guard safety point faults for adapters).\n"
+                          "Double-clicking a row opens it too.");
+    }
     bool adapter = probe_can_reset_counters(report.identity);
     if (ImGui::MenuItem("Reset Port Counters", nullptr, false, adapter && !busy))
     {

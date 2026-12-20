@@ -8,6 +8,7 @@
 //                                               a whole refresh without the window, CSV saved
 //   enip-scan-tests.exe --find <range>          ListIdentity over a range, print who answers
 #include "cip.hpp"
+#include "details.hpp"
 #include "enip.hpp"
 #include "log.hpp"
 #include "probe.hpp"
@@ -45,6 +46,7 @@ static void test_device_sort();
 static void test_port_sort();
 static void test_module_sort();
 static void test_column_text();
+static void test_details_text();
 static void check_order(const char* table, int column, bool descending, const std::string& order,
                         const char* expected);
 static void fill_sort_device(DeviceReport& report, int rank);
@@ -90,6 +92,7 @@ int main(int count, char** arguments)
         test_port_sort();
         test_module_sort();
         test_column_text();
+        test_details_text();
         log_output(failures == 0 ? "all checks passed" : "%d checks failed", failures);
         result = failures == 0 ? 0 : 1;
     }
@@ -547,6 +550,36 @@ static void test_column_text()
     }
 }
 
+// The POINT Guard fault causes decode as 1734-UM013 Tables 25-29 list them.
+static void test_details_text()
+{
+    check(std::string(details_safety_kind("1734-IB8S/B Safety Input")) == "Safety input",
+          "IB8S is a safety input");
+    check(std::string(details_safety_kind("1734-OB8S/B")) == "Safety output",
+          "OB8S is a safety output");
+    check(details_safety_kind("1734-IB8/C")[0] == 0, "a standard IB8 isn't a safety module");
+    check(details_fault_text("1734-IB8S/B", false, 4) == "Discrepancy error",
+          "IB8S input code 4");
+    check(details_fault_text("1734-IB8S/B", true, 2) == "Overload detected",
+          "IB8S test output code 2");
+    check(details_fault_text("1734-OB8S/B", false, 3) == "Short circuit detected",
+          "OB8S code 3");
+    check(details_fault_text("1734-OB8S/B", false, 9) == "Short circuit detected at safety output",
+          "OB8S code 9");
+    check(details_fault_text("1734-OB8S/B", false, 6) == "Code 6", "OB8S unused code 6");
+    check(details_fault_text("1734-IE4S", false, 1) == "No error", "IE4S code 1 is no error");
+    check(details_fault_text("1734-IE4S", false, 105).find("Module fault 105") == 0,
+          "IE4S module fault");
+
+    DeviceReport rack;
+    ModuleSlot safety;
+    safety.identity.valid = true;
+    safety.identity.product_name = "1734-OB8S/B";
+    check(!details_has_product_data(rack), "an empty rack has no product data");
+    rack.modules.push_back(safety);
+    check(details_has_product_data(rack), "a rack with a safety module has product data");
+}
+
 static void check_order(const char* table, int column, bool descending, const std::string& order,
                         const char* expected)
 {
@@ -633,6 +666,25 @@ static int run_read(int count, char** arguments)
     DeviceReport report;
     probe_device("", arguments[2], settings, report);
     print_report(report);
+    if (details_has_product_data(report))
+    {
+        DeviceDetails details;
+        details_read(report, settings, details);
+        log_output("   safety points (%d ms)%s%s", details.read_ms,
+                   details.error.empty() ? "" : ": ", details.error.c_str());
+        for (const SafetyModuleDetails& module : details.safety_modules)
+        {
+            for (const PointFault& fault : module.points)
+            {
+                if (!fault.valid || fault.code != 0)
+                {
+                    log_output("   slot %2d %s %s %d: %s", module.slot, module.product.c_str(),
+                               fault.test_output ? "test output" : "Pt", fault.point,
+                               fault.text.c_str());
+                }
+            }
+        }
+    }
     return report.result == ProbeResult::NO_ANSWER ? 1 : 0;
 }
 

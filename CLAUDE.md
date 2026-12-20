@@ -43,9 +43,12 @@ the release build and the tool's README attached. The version lives in `<tool>/s
 Reads every EtherNet/IP device in `devices.ini` once on Refresh and saves CSV snapshots.
 ```
 src/            cip (CIP messages), enip (encapsulation, sessions, ListIdentity), probe (read one
-                device), scan (device list, refresh threads), report (CSV), log, file, ini, utf8
+                device), scan (device list, refresh threads), report (CSV), table_columns
+                (columns, help, troubleshooting, sorting), details (product-specific data for
+                the Details window: POINT Guard point faults), log, file, ini, utf8
 src/gui/        bin\enip-scan.exe: gui_main (window, own title row as in Hanko, menus,
-                toolbar, dialogs), tables, theme (Matsuri colours, network grid), app.rc
+                toolbar, dialogs), tables, details_view (the Details window), theme
+                (Matsuri colours, network grid), app.rc
 src/tests/      bin\enip-scan-tests.exe: byte-level checks; --read, --find, --live
 tools/          fake_aentr.py: fake devices on 127.0.0.2-7 for testing without hardware;
                 make_icon.py: draws assets/enip-scan.ico (same logo as draw_logo)

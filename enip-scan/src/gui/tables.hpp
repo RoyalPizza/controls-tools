@@ -40,6 +40,10 @@ void tables_set_sort(TableKind kind, int column, bool descending);
 // true once per pick, with the device's IP.
 bool tables_take_reset_request(std::string& ip);
 
+// Right-click Details... or a double-click on a row asks for that device's Details window.
+// Returns true once per ask, with the device's IP.
+bool tables_take_details_request(std::string& ip);
+
 // While a refresh runs, the row menu's actions are greyed out.
 void tables_set_busy(bool busy);
 
