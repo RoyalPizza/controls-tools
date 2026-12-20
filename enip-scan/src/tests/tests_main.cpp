@@ -320,18 +320,22 @@ static void test_status_text()
     adapter.vendor = 1;
     adapter.product_code = 196;
     adapter.product_name = "1734-AENTR/C Ethernet Adapter";
-    check(probe_is_point_adapter(adapter), "AENTR/C by vendor and product code");
+    check(probe_can_reset_counters(adapter), "AENTR/C by vendor and product code");
     adapter.product_name = "renamed";
-    check(probe_is_point_adapter(adapter), "AENTR/C by code even with another name");
+    check(probe_can_reset_counters(adapter), "AENTR/C by code even with another name");
     Identity encoder = adapter;
     encoder.product_code = 20;
     encoder.product_name = "Safety Encoder 843ES";
-    check(!probe_is_point_adapter(encoder), "843ES encoder is not an adapter");
+    check(probe_can_reset_counters(encoder), "843ES encoder by vendor and product code");
+    Identity controller = adapter;
+    controller.product_code = 213;
+    controller.product_name = "GuardLogix 5580 Controller";
+    check(!probe_can_reset_counters(controller), "a controller's counters are left alone");
     Identity drive = adapter;
     drive.vendor = 46;
     drive.product_code = 701;
     drive.product_name = "1734-AENT lookalike";
-    check(!probe_is_point_adapter(drive), "another vendor's name doesn't count");
+    check(!probe_can_reset_counters(drive), "another vendor's name doesn't count");
 }
 
 static void test_csv()

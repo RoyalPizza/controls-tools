@@ -40,8 +40,9 @@ struct ProductId
     uint16_t product_code;
 };
 constexpr uint16_t VENDOR_ROCKWELL = 1;
-constexpr ProductId POINT_ADAPTERS[] = {
+constexpr ProductId COUNTER_RESET_PRODUCTS[] = {
     { VENDOR_ROCKWELL, 196 }, // 1734-AENTR/C Ethernet Adapter
+    { VENDOR_ROCKWELL, 20 },  // 843ES Safety Encoder
 };
 constexpr int EMPTY_SLOTS_TO_STOP = 3;
 
@@ -207,15 +208,15 @@ bool probe_clear_port_counters(const std::string& ip, const ProbeSettings& setti
     return all;
 }
 
-bool probe_is_point_adapter(const Identity& identity)
+bool probe_can_reset_counters(const Identity& identity)
 {
     if (!identity.valid)
     {
         return false;
     }
-    for (const ProductId& adapter : POINT_ADAPTERS)
+    for (const ProductId& product : COUNTER_RESET_PRODUCTS)
     {
-        if (identity.vendor == adapter.vendor && identity.product_code == adapter.product_code)
+        if (identity.vendor == product.vendor && identity.product_code == product.product_code)
         {
             return true;
         }

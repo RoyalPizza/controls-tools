@@ -35,7 +35,8 @@ enum class TableKind
 // the original order. Every table sorts by a header click; hovering a header shows its help.
 void tables_set_sort(TableKind kind, int column, bool descending);
 
-// Right-clicking a row opens a menu with Reset Port Counters (1734-AENT/AENTR only). Returns
+// Right-clicking a row opens a menu with Reset Port Counters (AENTR adapters and 843ES
+// encoders only). Returns
 // true once per pick, with the device's IP.
 bool tables_take_reset_request(std::string& ip);
 

@@ -2,8 +2,8 @@
 
 Reads every EtherNet/IP device in a list **once** when you press **Refresh**, shows what each one
 says about itself, and saves it as CSV. No polling, no live monitoring (that is PLC work).
-It only reads, with one exception: resetting the Ethernet port counters of 1734-AENT/AENTR
-adapters when you ask (see below). It uses none of a device's I/O connections and never
+It only reads, with one exception: resetting the Ethernet port counters (statistics only) of
+1734-AENTR adapters and 843ES safety encoders when you ask (see below). It uses none of a device's I/O connections and never
 changes configuration.
 
 ## Use
@@ -18,9 +18,11 @@ changes configuration.
    original order. Hover a header for what the column means and what to look for.
 5. Refresh again any time: the tables stay on screen (with your sort) and only the numbers
    change, so you can watch a counter.
-6. **Resetting port counters** (FCS, alignment, collisions, errors, traffic), 1734-AENT/AENTR
-   only: right-click an adapter's row and pick **Reset Port Counters**, or use **Reset All
-   AENTR Port Counters...** (it asks first). The adapter is read again straight after, and the
+6. **Resetting port counters** (FCS, alignment, collisions, errors, traffic), 1734-AENTR
+   adapters and 843ES safety encoders only: right-click a row and pick **Reset Port
+   Counters**, or use **Reset All Port Counters...** (it asks first). These are statistics:
+   no setting or configuration changes and I/O keeps running. The device is read again
+   straight after, and the
    counts from just before go to `enip-scan.log`. The connection counters (Open Requests, Open
    Rejects, Connection Timeouts) can't be reset this way; they reset when the adapter restarts.
 7. The CSV files are in `snapshots\<date_time>\` next to the exe (**Open CSV folder**). Every refresh

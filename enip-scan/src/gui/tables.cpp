@@ -445,7 +445,7 @@ static void draw_row_menu(const DeviceReport& report)
     std::string title = (report.name.empty() ? report.ip : report.name + "  " + report.ip);
     ImGui::TextDisabled("%s", title.c_str());
     ImGui::Separator();
-    bool adapter = probe_is_point_adapter(report.identity);
+    bool adapter = probe_can_reset_counters(report.identity);
     if (ImGui::MenuItem("Reset Port Counters", nullptr, false, adapter && !busy))
     {
         reset_requested = true;
@@ -453,7 +453,7 @@ static void draw_row_menu(const DeviceReport& report)
     }
     if (!adapter && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
     {
-        ImGui::SetTooltip("Only for 1734-AENT and 1734-AENTR adapters.");
+        ImGui::SetTooltip("Only for 1734-AENT/AENTR adapters and 843ES safety encoders.");
     }
     else if (busy && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
     {
@@ -461,8 +461,9 @@ static void draw_row_menu(const DeviceReport& report)
     }
     else if (ImGui::IsItemHovered())
     {
-        ImGui::SetTooltip("Sets this adapter's Ethernet port counters to zero, then reads every\n"
-                          "device again. The counts from just before go to enip-scan.log.");
+        ImGui::SetTooltip("Sets this device's Ethernet port counters (statistics only) to zero,\n"
+                          "then reads every device again. No setting or configuration changes.\n"
+                          "The counts from just before go to enip-scan.log.");
     }
 }
 

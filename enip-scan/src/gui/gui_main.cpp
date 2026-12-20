@@ -641,13 +641,13 @@ static void collect_shown()
     }
 }
 
-// The IPs of every 1734-AENT/AENTR in the last results.
+// The IPs of every device in the last results whose port counters may be reset.
 static void adapter_ips(std::vector<std::string>& out)
 {
     out.clear();
     for (const DeviceReport& report : gui.results)
     {
-        if (probe_is_point_adapter(report.identity))
+        if (probe_can_reset_counters(report.identity))
         {
             out.push_back(report.ip);
         }
@@ -760,7 +760,7 @@ static void draw_toolbar()
     std::vector<std::string> adapters;
     adapter_ips(adapters);
     ImGui::BeginDisabled(gui.scan.running || adapters.empty());
-    if (ImGui::Button("Reset All AENTR Port Counters..."))
+    if (ImGui::Button("Reset All Port Counters..."))
     {
         gui.open_reset_all = true;
     }
@@ -867,28 +867,29 @@ static void draw_status_bar()
     ImGui::PopStyleColor();
 }
 
-// Asks before zeroing the port counters of every 1734-AENT/AENTR from the last refresh.
+// Asks before zeroing the port counters of every adapter and encoder from the last refresh.
 static void draw_reset_all_window()
 {
     if (gui.open_reset_all)
     {
-        ImGui::OpenPopup("Reset All AENTR Port Counters");
+        ImGui::OpenPopup("Reset All Port Counters");
         gui.open_reset_all = false;
     }
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing,
                             ImVec2(0.5f, 0.5f));
-    if (!ImGui::BeginPopupModal("Reset All AENTR Port Counters", nullptr,
+    if (!ImGui::BeginPopupModal("Reset All Port Counters", nullptr,
                                 ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
     {
         return;
     }
     std::vector<std::string> adapters;
     adapter_ips(adapters);
-    ImGui::Text("Set the Ethernet port counters of %d 1734-AENT/AENTR adapters to zero,",
+    ImGui::Text("Set the Ethernet port counters of %d devices (1734-AENTR adapters and 843ES",
                 (int)adapters.size());
-    ImGui::TextUnformatted("then read every device again.");
+    ImGui::TextUnformatted("safety encoders) to zero, then read every device again.");
     ImGui::Spacing();
-    ImGui::TextUnformatted("Only the port counters (FCS, alignment, collisions, errors, traffic).");
+    ImGui::TextUnformatted("Only the port counters (FCS, alignment, collisions, errors, traffic):");
+    ImGui::TextUnformatted("statistics. No setting or configuration changes, and I/O keeps running.");
     ImGui::TextUnformatted("The counts from just before are written to enip-scan.log.");
     ImGui::Spacing();
     if (ImGui::Button("Reset Port Counters"))

@@ -152,14 +152,15 @@ void probe_device(const std::string& name, const std::string& ip, const ProbeSet
                   DeviceReport& report);
 
 // Zeroes the interface and media counters of every Ethernet port (CIP Get_And_Clear, the one
-// thing this program changes on a device). The counts from just before are logged. Returns
+// thing this program changes on a device: statistics only, no setting or configuration). The counts from just before are logged. Returns
 // true if every port's counters were cleared; result says what happened either way.
 bool probe_clear_port_counters(const std::string& ip, const ProbeSettings& settings,
                                std::string& result);
 
-// True for a 1734-AENT or 1734-AENTR adapter (the only devices whose counters we reset): by
-// vendor and product code, or for other series by a Rockwell catalog name starting 1734-AENT.
-bool probe_is_point_adapter(const Identity& identity);
+// True for the devices whose port counters may be reset: 1734-AENTR adapters and 843ES safety
+// encoders, by vendor and product code, or other adapter series by a Rockwell catalog name
+// starting 1734-AENT. Only statistics are cleared; nothing about how a device runs changes.
+bool probe_can_reset_counters(const Identity& identity);
 
 // Column names for the counters, for tables and CSV.
 const char* probe_interface_counter_name(InterfaceCounter counter);
