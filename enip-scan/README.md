@@ -6,6 +6,8 @@ It only reads, with one exception: resetting the Ethernet port counters (statist
 1734-AENTR adapters and 843ES safety encoders when you ask (see below). It uses none of a device's I/O connections and never
 changes configuration.
 
+![enip-scan after a refresh of seven fake test devices, problems highlighted](docs/screenshots/devices.png)
+
 ## Use
 
 1. Put `enip-scan.exe` in its own folder on a PC that can reach the devices.

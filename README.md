@@ -4,9 +4,11 @@ Small Windows tools for industrial controls work: EtherNet/IP, Rockwell (Allen-B
 hardware, drives. Each tool is its own folder with its own build and README. Downloads are on the
 [Releases](https://github.com/RoyalPizza/controls-tools/releases) page.
 
+![enip-scan after a refresh of seven fake test devices](enip-scan/docs/screenshots/devices.png)
+
 | Tool | What it does |
 | --- | --- |
-| [enip-scan](enip-scan/README.md) | Reads every EtherNet/IP device in a list once: identity, Ethernet port error counters, DLR ring state, connection counters, POINT I/O rack modules. Shows them and saves CSV. Read-only. |
+| [enip-scan](enip-scan/README.md) | Reads every EtherNet/IP device in a list once: identity, Ethernet port error counters, DLR ring state, connection counters, POINT I/O rack modules. Shows them and saves CSV. Read-only, except resetting port counters when asked. |
 
 ## Building
 
