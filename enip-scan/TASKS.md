@@ -13,12 +13,11 @@
 - **CPU units.** devices.csv has "CPU (Raw Value)" (Connection Manager attribute 11). Compare
   one adapter's value with its web page (30.5% there; 305 here would mean tenths of a percent),
   then add a CPU % column to Devices and Details.
-- **Adapter web page** (uptime, CPU and peak, current / limit / max observed I/O and messaging
-  connections, LEDs). Needs the page's address and its HTML source from a real AENTR. The I/O
-  Connections page also shows each connection's multicast address: unicast or multicast per
-  connection (asked for 2026-12-21; not readable over standard CIP). The web page is the only
-  source for connections in use: 0.7.0 read Connection Manager attribute 9 (Connection Entry
-  List) and the 1734-AENTR answers 0x14 Attribute not supported, so 0.7.1 took that column out.
+- **Adapter web page: not doing it** (owner, 2026-12-21). It is the only source of connections
+  in use (current / limit / max observed, I/O and messaging), CPU %, uptime and unicast or
+  multicast per connection, but the AENTR's diagnostics sit behind a web login that can also
+  ask for a password change. Over CIP the AENTR refuses Connection Manager attribute 9
+  (0x14 Attribute not supported), which is why 0.7.1 took the Conns column out again.
 
 ## Ideas offered, not yet asked for
 
