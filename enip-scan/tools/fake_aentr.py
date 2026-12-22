@@ -20,11 +20,6 @@ The fakes:
     127.0.0.8  a healthy AENTR that ignores the first session it is asked for (a slow first
                contact), and answers from the second on; it refuses port counter resets
 
-Connection Manager attribute 9 (Connection Entry List): the healthy and slow AENTRs have 4 of
-32 entries open, the faulted one 32 of 32 (full), the ring-fault one 3 of 32; the encoder and
-the drive don't have it (the encoder refuses it with Attribute List Error, the drive has no
-Connection Manager at all).
-
 Get_And_Clear (0x4C) on the Ethernet Link counters returns them and sets them to zero, as an
 adapter's would.
 """
@@ -45,7 +40,6 @@ CONNECTION_FAILURE = 0x01
 PATH_DESTINATION_UNKNOWN = 0x05
 SERVICE_NOT_SUPPORTED = 0x08
 ATTRIBUTE_NOT_SUPPORTED = 0x14
-ATTRIBUTE_LIST_ERROR = 0x0A
 OBJECT_DOES_NOT_EXIST = 0x16
 
 GET_ATTRIBUTES_ALL = 0x01
@@ -133,7 +127,6 @@ def make_devices():
         "dlr": {1: 1, 2: 0, 3: 2, 12: 0x00000082},
         "connections": [38, 0, 0, 0, 18, 0, 0, 0],
         "cpu": 431,
-        "entries": (4, 32),
         "slots": rack_mixed(),
     }
     faulted_rack = rack_mixed()
@@ -151,7 +144,6 @@ def make_devices():
         "dlr": {1: 1, 2: 0, 3: 2, 12: 0x00000082},
         "connections": [12000, 0, 0, 11950, 12, 0, 0, 0],
         "cpu": 406,
-        "entries": (32, 32),
         "slots": faulted_rack,
     }
     bad_cable = {
@@ -163,7 +155,6 @@ def make_devices():
         "dlr": {1: 1, 2: 1, 3: 2, 12: 0x00000082},
         "connections": [52, 0, 0, 0, 40, 0, 0, 9],
         "cpu": 388,
-        "entries": (3, 32),
         "slots": rack_mixed()[:4],
     }
     drive = {
@@ -183,7 +174,6 @@ def make_devices():
         "dlr": {1: 1, 2: 0, 3: 2, 12: 0x00000082},
         "connections": [2, 0, 0, 0, 0, 0, 0, 0],
         "cpu": None,
-        "entries": None,
         "slots": None,
     }
     slow_first = dict(healthy, ip="127.0.0.8", ignore_sessions=1, refuse_clear=True,
@@ -265,18 +255,6 @@ def attribute_value(device, class_id, instance, attribute):
             return struct.pack("<H", device["connections"][attribute - 1])
         if attribute == 11 and device["cpu"] is not None:
             return struct.pack("<H", device["cpu"])
-        if attribute == 9:
-            if device.get("entries") is None:
-                return ATTRIBUTE_LIST_ERROR  # an unusual refusal: must not make the read Partial
-            open_count, total = device["entries"]
-            bits = bytearray((total + 7) // 8)
-            # Open entries spread out, not packed at the start, as a device's would be.
-            for entry in range(open_count):
-                slot = (entry * 7) % total if open_count < total else entry
-                while bits[slot // 8] & (1 << (slot % 8)):
-                    slot = (slot + 1) % total
-                bits[slot // 8] |= 1 << (slot % 8)
-            return struct.pack("<H", total) + bytes(bits)
         return ATTRIBUTE_NOT_SUPPORTED
     return PATH_DESTINATION_UNKNOWN
 

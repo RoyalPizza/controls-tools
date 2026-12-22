@@ -137,18 +137,6 @@ void tables_draw_devices(const std::vector<const DeviceReport*>& reports,
                 enip_ip_text(dlr.supervisor_ip) + "  " + probe_mac_text(dlr.supervisor_mac);
             centered_text(supervisor.c_str());
         }
-        ImGui::TableNextColumn();
-        if (report->connection_use.valid)
-        {
-            std::string in_use = probe_connection_use_text(report->connection_use);
-            text_cell(in_use.c_str(), probe_connections_full(report->connection_use)
-                                          ? colors.fault
-                                          : colors.text);
-        }
-        else
-        {
-            text_cell("-", ImGui::GetColorU32(ImGuiCol_TextDisabled));
-        }
 
         for (int i = 0; i < CONNECTION_COUNTER_COUNT; i++)
         {

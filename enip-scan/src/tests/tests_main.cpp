@@ -46,7 +46,6 @@ static void test_list_identity();
 static void test_ranges();
 static void test_status_text();
 static void test_csv();
-static void test_connection_entries();
 static void test_device_sort();
 static void test_port_sort();
 static void test_module_sort();
@@ -98,7 +97,6 @@ int main(int count, char** arguments)
         test_ranges();
         test_status_text();
         test_csv();
-        test_connection_entries();
         test_device_sort();
         test_port_sort();
         test_module_sort();
@@ -370,45 +368,6 @@ static void test_csv()
     check(probe_has_problem(reports[0]), "a port with errors is a problem");
     std::string ports = report_ports_csv(reports);
     check(ports.find(",7,") != std::string::npos, "FCS count in ports.csv");
-
-    check(devices.find("Connections Open,Connections Max") != std::string::npos,
-          "connection use columns in devices.csv");
-    reports[0].connection_use = { .valid = true, .open = 12, .max = 32 };
-    devices = report_devices_csv(reports);
-    check(devices.find(",12,32,") != std::string::npos, "connection use values in devices.csv");
-}
-
-// Connection Manager attribute 9: a UINT entry count, then one bit per entry (set = open),
-// padded to whole bytes.
-static void test_connection_entries()
-{
-    ConnectionUse use;
-    // 10 entries: 0x05 opens entries 0 and 2; 0xFF opens 8 and 9, its other bits are padding.
-    check(probe_parse_connection_entries({ 0x0A, 0x00, 0x05, 0xFF }, use) && use.valid &&
-              use.open == 4 && use.max == 10,
-          "entry list: open bits counted, padding bits ignored");
-    check(probe_connection_use_text(use) == "4 / 10", "connection use text");
-    check(!probe_connections_full(use), "4 of 10 isn't full");
-
-    check(probe_parse_connection_entries({ 0x03, 0x00, 0x07 }, use) && use.open == 3 &&
-              probe_connections_full(use),
-          "every entry open is full");
-    check(probe_parse_connection_entries({ 0x20, 0x00, 0, 0, 0, 0 }, use) && use.open == 0 &&
-              use.max == 32,
-          "32 entries, none open");
-
-    check(!probe_parse_connection_entries({ 0x0A, 0x00, 0x05 }, use) && !use.valid,
-          "entry list shorter than its count");
-    check(!probe_parse_connection_entries({ 0x00, 0x00 }, use), "no entries");
-    check(!probe_parse_connection_entries({ 0x0A }, use), "no count");
-    check(probe_connection_use_text(ConnectionUse()) == "", "no text when not given");
-
-    DeviceReport report;
-    report.result = ProbeResult::OK;
-    report.connection_use = { .valid = true, .open = 20, .max = 20 };
-    check(probe_has_problem(report), "a device with every connection in use is a problem");
-    report.connection_use.open = 19;
-    check(!probe_has_problem(report), "one connection free is fine");
 }
 
 // Every Devices column, both ways. A < B < C in every column, chosen so a text sort of the
@@ -548,7 +507,6 @@ static void test_column_text()
 {
     const int device_problem_columns[] = { COLUMN_RESULT, COLUMN_STATUS, COLUMN_RING,
                                            COLUMN_RING_STATUS, COLUMN_SUPERVISOR,
-                                           COLUMN_CONNECTIONS,
                                            COLUMN_PORT_ERRORS, COLUMN_BAD_MODULES,
                                            COLUMN_FIRST_ERROR };
     for (int column : device_problem_columns)
@@ -715,7 +673,6 @@ static void fill_sort_device(DeviceReport& report, int rank)
     {
         counter = { true, counters[rank] };
     }
-    report.connection_use = { .valid = true, .open = counters[rank], .max = 1000 };
 
     EthernetPort port;
     port.has_media_counters = true;
@@ -885,11 +842,6 @@ static void print_report(const DeviceReport& report)
         connections += " CPU raw " + std::to_string(report.cpu.value);
     }
     log_output("%s", connections.c_str());
-    if (report.connection_use.valid)
-    {
-        log_output("   connections in use: %s",
-                   probe_connection_use_text(report.connection_use).c_str());
-    }
     for (const EthernetPort& port : report.ports)
     {
         std::string line = "   port " + std::to_string(port.instance) + " " + port.label + ": " +
@@ -1037,8 +989,6 @@ static int run_fuzz(int iterations, uint32_t seed)
         cip_put_u16(identity_good, (uint16_t)item.size());
         identity_good.insert(identity_good.end(), item.begin(), item.end());
     }
-    // A Connection Entry List: 32 entries, 5 open.
-    std::vector<uint8_t> entries_good = { 0x20, 0x00, 0x13, 0x00, 0x00, 0x82 };
 
     ULONGLONG started = GetTickCount64();
     uint64_t parsed = 0;
@@ -1079,14 +1029,6 @@ static int run_fuzz(int iterations, uint32_t seed)
         if (bytes.size() >= 24)
         {
             enip_parse_header(bytes.data());
-        }
-
-        fuzz_bytes(entries_good, bytes);
-        ConnectionUse use;
-        if (probe_parse_connection_entries(bytes, use))
-        {
-            parsed++;
-            check(use.open <= use.max && use.max > 0, "fuzzed entry list: open within max");
         }
 
         fuzz_text(text);

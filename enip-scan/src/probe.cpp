@@ -30,9 +30,7 @@ constexpr uint16_t DLR_LAST_ACTIVE_PORT_2 = 7;
 constexpr uint16_t DLR_ACTIVE_SUPERVISOR = 10;
 constexpr uint16_t DLR_CAPABILITY = 12;
 
-constexpr uint16_t CONNECTION_ENTRY_LIST = 9;
 constexpr uint16_t CONNECTION_CPU = 11;
-constexpr uint32_t BITS_PER_BYTE = 8;
 
 // Products by the numbers they report in their Identity (what electronic keying checks), from
 // a real site's devices.csv.
@@ -123,7 +121,6 @@ static void read_ports(Reader& reader);
 static void read_port(Reader& reader, uint32_t instance, EthernetPort& port);
 static void read_dlr(Reader& reader);
 static void read_connections(Reader& reader);
-static void read_connection_use(Reader& reader);
 static void read_modules(Reader& reader, const ProbeSettings& settings);
 static void note_failure(Reader& reader, const char* what, const CipReply* reply);
 static bool clear_counters(EnipSession& session, uint32_t instance, uint16_t attribute,
@@ -434,10 +431,6 @@ bool probe_has_problem(const DeviceReport& report)
             return true;
         }
     }
-    if (probe_connections_full(report.connection_use))
-    {
-        return true;
-    }
     for (const ModuleSlot& module : report.modules)
     {
         if (!module.identity.valid || probe_identity_faulted(module.identity.status))
@@ -446,55 +439,6 @@ bool probe_has_problem(const DeviceReport& report)
         }
     }
     return false;
-}
-
-bool probe_parse_connection_entries(const std::vector<uint8_t>& data, ConnectionUse& out)
-{
-    out = ConnectionUse();
-    CipReader bytes = cip_reader(data);
-    uint32_t entries = cip_read_u16(bytes);
-    if (!bytes.ok || entries == 0)
-    {
-        return false;
-    }
-
-    uint32_t open = 0;
-    uint32_t byte_count = (entries + BITS_PER_BYTE - 1) / BITS_PER_BYTE;
-    for (uint32_t i = 0; i < byte_count; i++)
-    {
-        uint8_t bits = cip_read_u8(bytes);
-        for (uint32_t bit = 0; bit < BITS_PER_BYTE; bit++)
-        {
-            // Bits past the last entry are padding; only real entries count.
-            if (i * BITS_PER_BYTE + bit < entries && (bits & (1u << bit)) != 0)
-            {
-                open++;
-            }
-        }
-    }
-    if (!bytes.ok)
-    {
-        return false;
-    }
-
-    out.valid = true;
-    out.open = open;
-    out.max = entries;
-    return true;
-}
-
-bool probe_connections_full(const ConnectionUse& use)
-{
-    return use.valid && use.open >= use.max;
-}
-
-std::string probe_connection_use_text(const ConnectionUse& use)
-{
-    if (!use.valid)
-    {
-        return "";
-    }
-    return std::to_string(use.open) + " / " + std::to_string(use.max);
 }
 
 // Sends one request. False if the session failed (then the rest of the device is skipped) or
@@ -724,38 +668,6 @@ static void read_connections(Reader& reader)
     }
     reader.report->cpu =
         read_number(reader, CIP_CLASS_CONNECTION_MANAGER, 1, CONNECTION_CPU, 2, "CPU");
-    read_connection_use(reader);
-}
-
-// The Connection Entry List is optional and devices refuse it in different ways, so a refusal
-// only means "not supported" here: it never makes the device's read Partial.
-static void read_connection_use(Reader& reader)
-{
-    if (reader.lost)
-    {
-        return;
-    }
-    std::vector<uint8_t> message;
-    cip_build_get_attribute(CIP_CLASS_CONNECTION_MANAGER, 1, CONNECTION_ENTRY_LIST, message);
-    CipReply reply;
-    reader.report->requests++;
-    if (!enip_request(reader.session, message, reply))
-    {
-        reader.lost = true;
-        note_failure(reader, "connection entry list", nullptr);
-        return;
-    }
-    if (reply.general_status != CIP_STATUS_SUCCESS)
-    {
-        log_info("%s: connection entry list not given: %s", reader.report->ip.c_str(),
-                 cip_status_text(reply).c_str());
-        return;
-    }
-    if (!probe_parse_connection_entries(reply.data, reader.report->connection_use))
-    {
-        log_info("%s: connection entry list: unexpected reply (%d bytes)",
-                 reader.report->ip.c_str(), (int)reply.data.size());
-    }
 }
 
 // Each slot's Identity, routed through the adapter's backplane. A slot that doesn't answer is

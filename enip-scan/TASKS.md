@@ -16,7 +16,9 @@
 - **Adapter web page** (uptime, CPU and peak, current / limit / max observed I/O and messaging
   connections, LEDs). Needs the page's address and its HTML source from a real AENTR. The I/O
   Connections page also shows each connection's multicast address: unicast or multicast per
-  connection (asked for 2026-12-21; not readable over standard CIP).
+  connection (asked for 2026-12-21; not readable over standard CIP). The web page is the only
+  source for connections in use: 0.7.0 read Connection Manager attribute 9 (Connection Entry
+  List) and the 1734-AENTR answers 0x14 Attribute not supported, so 0.7.1 took that column out.
 
 ## Ideas offered, not yet asked for
 
