@@ -68,6 +68,8 @@ std::string report_devices_csv(const std::vector<DeviceReport>& reports)
     add_text(row, "Ring Supervisor IP");
     add_text(row, "Ring Supervisor MAC");
     add_text(row, "Ring Faults");
+    add_text(row, "Connections Open");
+    add_text(row, "Connections Max");
     for (int i = 0; i < CONNECTION_COUNTER_COUNT; i++)
     {
         add_text(row, probe_connection_counter_name(i));
@@ -122,6 +124,9 @@ std::string report_devices_csv(const std::vector<DeviceReport>& reports)
         add_text(row, dlr.has_supervisor ? enip_ip_text(dlr.supervisor_ip) : "");
         add_text(row, dlr.has_supervisor ? probe_mac_text(dlr.supervisor_mac) : "");
         add_value(row, dlr.ring_faults);
+        const ConnectionUse& use = report.connection_use;
+        add_value(row, ReadValue{ .valid = use.valid, .value = use.open });
+        add_value(row, ReadValue{ .valid = use.valid, .value = use.max });
 
         for (const ReadValue& counter : report.connections)
         {

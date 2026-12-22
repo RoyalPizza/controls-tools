@@ -67,6 +67,12 @@ constexpr ColumnText DEVICE_TEXT[] = {
       "manages the ring. Every device in one ring shows the same supervisor. A switch may report "
       "IP 0.0.0.0. Different supervisors mean different rings; all zeros means no supervisor is "
       "heard." },
+    { "Connections (Open / Max)",
+      "How many CIP connections the device has open right now, out of how many it can hold, from "
+      "its Connection Manager (the Connection Entry List). I/O connections from controllers and "
+      "messaging connections (Studio 5000, HMIs, MSG instructions) both count, so where nothing "
+      "else talks to the device it is the I/O connections. Red when every one is in use. A dash: "
+      "the device doesn't give this list." },
 };
 
 // Connection Manager counters, in probe.hpp's order.
@@ -315,6 +321,17 @@ constexpr Troubleshooting DEVICE_TROUBLE[COLUMN_COUNTERS] = {
       "Sort by this column to see which devices hear which supervisor. On the switch acting as "
       "supervisor, its DLR status page lists the ring, its state and the last nodes on each "
       "side of a fault." },
+    { "Some free: open below max. The count stays the same between refreshes while the "
+      "machine runs.",
+      "Full (open equals max): more connections are configured for this device than it holds "
+      "(direct connections to many modules, safety modules, several controllers), or too many "
+      "HMIs and MSG instructions talking to it. The next one asking is refused. Lower than "
+      "expected: connections that should be open aren't (a faulted module, a controller in "
+      "Program mode).",
+      "Full: look at Open Resource Rejects on the same row; if it climbs, connections are being "
+      "turned away. Use rack-optimized connections for standard digital modules, or move "
+      "modules to a second adapter. Lower than expected: Status and the Modules tab for the "
+      "module that isn't connected." },
 };
 
 // Connection Manager counters, in probe.hpp's order.
@@ -613,7 +630,8 @@ const char* table_device_column_name(int column)
 // Short header labels (the full name shows on hover). Indexed by column.
 constexpr const char* DEVICE_SHORT_NAMES[DEVICE_COLUMN_COUNT] = {
     "Name",          "IP",           "Result",       "Product",     "Rev",
-    "Status",        "Ring",         "Ring Status",  "Supervisor",  "Opens",
+    "Status",        "Ring",         "Ring Status",  "Supervisor",  "Conns",
+    "Opens",
     "Open Fmt Rej",  "Open Res Rej", "Open Oth Rej", "Closes",      "Close Fmt Rej",
     "Close Oth Rej", "Timeouts",     "Port Err",     "Bad Mod",     "Serial",
     "First Error",
@@ -846,6 +864,8 @@ static SortKey device_key(const DeviceReport& report, int column)
             return number_key(dlr.network_status.valid, (double)dlr.network_status.value);
         case COLUMN_SUPERVISOR:
             return number_key(dlr.has_supervisor, (double)dlr.supervisor_ip);
+        case COLUMN_CONNECTIONS:
+            return number_key(report.connection_use.valid, (double)report.connection_use.open);
         case COLUMN_PORT_ERRORS:
             return number_key(!report.ports.empty(), (double)table_device_port_errors(report));
         case COLUMN_BAD_MODULES:

@@ -149,6 +149,12 @@ static void draw_summary(const DeviceReport& report)
                    report.connections[7].value > 0;
         label_value("Connections", text, bad ? colors.fault : colors.text);
     }
+    if (report.connection_use.valid)
+    {
+        std::string in_use = probe_connection_use_text(report.connection_use) + " open";
+        label_value("Connections in use", in_use,
+                    probe_connections_full(report.connection_use) ? colors.fault : colors.text);
+    }
     for (const EthernetPort& port : report.ports)
     {
         char label[32];

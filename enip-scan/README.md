@@ -46,7 +46,7 @@ for now), it also logs every request and reply in hex.
 | --- | --- | --- |
 | Devices | Identity (class 0x01) | Product, firmware, serial, status word (owned, faulted connection, major/minor fault) |
 | Devices | DLR (0x47) | Ring or linear, ring status (normal / ring fault / unexpected loop / partial fault / rapid fault), this node's role, active supervisor IP and MAC |
-| Devices | Connection Manager (0x06) | Open requests, open rejects (format, resource, other), close counts, connection timeouts, CPU (raw) |
+| Devices | Connection Manager (0x06) | Open requests, open rejects (format, resource, other), close counts, connection timeouts, CPU (raw); connections in use, open / max (Connection Entry List, where the device has it) |
 | Ports | Ethernet Link (0xF6), every port | Link, speed, duplex, MAC; in/out errors and discards; FCS, alignment and collision counters; traffic counts |
 | Modules | Identity of each rack slot, through the adapter's backplane | Catalog, firmware, serial, status; a slot that doesn't answer shows the CIP error |
 
@@ -59,6 +59,8 @@ What to look for:
 - **Open other rejects climbing**: the PLC keeps trying a connection that is refused, often a
   missing, failed or mismatched module. Check the Modules table for that rack.
 - **Connection timeouts**: connections that were up and then dropped.
+- **Connections in use red (open = max)**: the device is full; the next connection asking is
+  refused.
 - **Ring status not Normal**: the node sees a fault in the ring right now.
 
 ## Device list (`devices.ini`)
@@ -117,5 +119,7 @@ Everything was tested against the fake devices only. To confirm on site:
 - Reading rack slots through the AENTR backplane (port 1, slot n).
 - What the CPU value in the Connection Manager means (shown raw).
 - Which DLR attributes the AENTR answers as a ring node.
+- Whether the AENTR gives the Connection Entry List (Connections column), and if its max matches
+  the connection limit on its web page.
 
 Protocol references: ODVA's public EtherNet/IP and CIP overviews (PUB00123, PUB00213), the OpENer stack sources, and Wireshark's ENIP/CIP dissectors (read only, GPL).

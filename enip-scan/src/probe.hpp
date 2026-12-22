@@ -102,6 +102,15 @@ struct DlrState
     ReadValue capability;
 };
 
+// Connection Manager attribute 9 (Connection Entry List): one entry per connection the device
+// can hold, and which of them are open right now. Optional in CIP: not every device has it.
+struct ConnectionUse
+{
+    bool valid = false;
+    uint32_t open = 0;
+    uint32_t max = 0;
+};
+
 // One slot of the rack, read through the backplane.
 struct ModuleSlot
 {
@@ -134,6 +143,7 @@ struct DeviceReport
     DlrState dlr;
     std::array<ReadValue, CONNECTION_COUNTER_COUNT> connections = {};
     ReadValue cpu; // Connection Manager attribute 11 (vendor's CPU utilization), raw
+    ConnectionUse connection_use;
     std::vector<ModuleSlot> modules;
     std::string counter_reset; // this refresh's port counter reset: "", "Cleared 2 ports", why not
 };
@@ -198,3 +208,13 @@ uint64_t probe_port_error_total(const EthernetPort& port);
 // True if anything in the report deserves a look: no answer, faults, ring not normal, port
 // errors, connection errors.
 bool probe_has_problem(const DeviceReport& report);
+
+// Parses a Connection Entry List reply (a UINT entry count, then one bit per entry, set when that
+// connection is open). Returns false, and out not valid, if it is short or has no entries.
+bool probe_parse_connection_entries(const std::vector<uint8_t>& data, ConnectionUse& out);
+
+// True if every connection entry is in use: the device can't take another connection.
+bool probe_connections_full(const ConnectionUse& use);
+
+// "7 / 32", or "" when the device didn't give it.
+std::string probe_connection_use_text(const ConnectionUse& use);
