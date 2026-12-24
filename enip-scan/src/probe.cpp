@@ -32,8 +32,22 @@ constexpr uint16_t DLR_CAPABILITY = 12;
 
 constexpr uint16_t CONNECTION_CPU = 11;
 
-// The POINT Guard safety modules (1734-UM013), as their product names start.
-constexpr const char* SAFETY_CATALOGS[] = { "1734-IB8S", "1734-OB8S", "1734-OBV2S", "1734-IE4S" };
+// The POINT Guard safety modules by the numbers in their Identity (1734-UM013 p.98).
+struct SafetyModule
+{
+    const char* catalog;
+    uint16_t device_type;
+    uint16_t product_code;
+};
+
+constexpr uint16_t DEVICE_TYPE_SAFETY_DISCRETE = 35;
+constexpr uint16_t DEVICE_TYPE_SAFETY_ANALOG = 42;
+constexpr SafetyModule SAFETY_MODULES[] = {
+    { "1734-IB8S", DEVICE_TYPE_SAFETY_DISCRETE, 15 },
+    { "1734-OB8S", DEVICE_TYPE_SAFETY_DISCRETE, 16 },
+    { "1734-OBV2S", DEVICE_TYPE_SAFETY_DISCRETE, 32 },
+    { "1734-IE4S", DEVICE_TYPE_SAFETY_ANALOG, 1 },
+};
 
 // Products by the numbers they report in their Identity (what electronic keying checks), from
 // a real site's devices.csv.
@@ -347,14 +361,28 @@ bool probe_can_reset_counters(const Identity& identity)
 
 bool probe_is_safety_module(const Identity& identity)
 {
-    for (const char* catalog : SAFETY_CATALOGS)
+    return identity.valid && identity.vendor == VENDOR_ROCKWELL &&
+           (identity.device_type == DEVICE_TYPE_SAFETY_DISCRETE ||
+            identity.device_type == DEVICE_TYPE_SAFETY_ANALOG ||
+            probe_safety_catalog(identity)[0] != 0);
+}
+
+const char* probe_safety_catalog(const Identity& identity)
+{
+    if (!identity.valid || identity.vendor != VENDOR_ROCKWELL)
     {
-        if (identity.valid && identity.product_name.rfind(catalog, 0) == 0)
+        return "";
+    }
+    for (const SafetyModule& module : SAFETY_MODULES)
+    {
+        bool numbers = identity.device_type == module.device_type &&
+                       identity.product_code == module.product_code;
+        if (numbers || identity.product_name.find(module.catalog) != std::string::npos)
         {
-            return true;
+            return module.catalog;
         }
     }
-    return false;
+    return "";
 }
 
 bool probe_is_point_adapter(const Identity& identity)

@@ -181,8 +181,13 @@ bool probe_clear_connection_counters(const std::string& ip, const ProbeSettings&
 // True for Rockwell devices that gave their connection counters.
 bool probe_can_reset_connections(const DeviceReport& report);
 
-// True for a POINT Guard safety module (1734-IB8S, OB8S, OBV2S, IE4S), by its catalog number.
+// True for a Rockwell safety I/O module: a known one (probe_safety_catalog), or any other that
+// reports a safety device type.
 bool probe_is_safety_module(const Identity& identity);
+
+// The catalog number of a POINT Guard safety module ("1734-IB8S"), or "" if it isn't a known one.
+// Real modules put text before it in their product name: "A-B 1734-IB8S 8 In".
+const char* probe_safety_catalog(const Identity& identity);
 
 // True for 1734-AENT and 1734-AENTR adapters, whose web pages Read Web Pages can read.
 bool probe_is_point_adapter(const Identity& identity);

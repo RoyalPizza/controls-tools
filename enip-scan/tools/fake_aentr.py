@@ -69,23 +69,32 @@ def identity_bytes(vendor, device_type, product_code, major, minor, status, seri
                        serial) + short_string(name)
 
 
-# POINT Guard diagnostic objects (1734-UM013 Tables 25-27): class -> (attribute, points).
+# POINT Guard diagnostic objects (1734-UM013 Tables 25-27) by product code:
+# class -> (attribute, points).
 SAFETY_OBJECTS = {
-    "1734-IB8S": {0x3D: (0x6E, 8), 0x09: (0x76, 4)},
-    "1734-OB8S": {0x3B: (0x6E, 8)},
+    15: {0x3D: (0x6E, 8), 0x09: (0x76, 4)},
+    16: {0x3B: (0x6E, 8)},
 }
 
 
-def module(name, code, serial, status=0x0065, faults=None):
+def module(name, code, serial, status=0x0065, faults=None, device_type=7):
     """faults: {(class, instance): code} for safety modules; every other point reads 0."""
-    return {"identity": identity_bytes(1, 7, code, 3, 11, status, serial, name), "name": name,
+    return {"identity": identity_bytes(1, device_type, code, 3, 11, status, serial, name),
+            "code": code if device_type == 35 else None,
             "faults": faults or {}}
+
+
+def safety_module(code, serial, faults=None):
+    """A POINT Guard module: type 35, code 15 IB8S or 16 OB8S (1734-UM013 p.98). The IB8S name is
+    what a real one reports; the OB8S has no catalog number, to test finding it by type and code."""
+    name = {15: "A-B 1734-IB8S 8 In", 16: "8 Point Safety Output"}[code]
+    return module(name, code, serial, faults=faults, device_type=35)
 
 
 def safety_point(slot_module, class_id, instance, attribute):
     """A safety module point's fault cause byte, or a CIP error status number."""
-    for catalog, objects in SAFETY_OBJECTS.items():
-        if not slot_module["name"].startswith(catalog):
+    for code, objects in SAFETY_OBJECTS.items():
+        if slot_module["code"] != code:
             continue
         if class_id not in objects:
             return PATH_DESTINATION_UNKNOWN
@@ -110,10 +119,10 @@ def port(speed=100, flags=0x0F, mac="5C88160AA001", label="Port 1", interface=No
 
 
 def rack_mixed():
-    slots = [module("1734-IB8/C", 0x0A, 0x100 + i) for i in range(2)]
-    slots.append(module("1734-OB8E/C", 0x0B, 0x200))
-    slots += [module("1734-IB8S/B", 0x30, 0x300 + i) for i in range(3)]
-    slots += [module("1734-OB8S/B", 0x31, 0x400 + i) for i in range(8)]
+    slots = [module("1734-IB8 8 PT 24VDC SINK IN", 0x0A, 0x100 + i) for i in range(2)]
+    slots.append(module("1734-OB8E 8 PT 24VDC SOURCE OUT", 0x0B, 0x200))
+    slots += [safety_module(15, 0x300 + i) for i in range(3)]
+    slots += [safety_module(16, 0x400 + i) for i in range(8)]
     return slots
 
 
@@ -136,9 +145,9 @@ def make_devices():
     faulted_rack[4] = None  # slot 5 doesn't answer through the backplane
     # Safety faults: slot 4 IB8S test output 1 overloaded, slot 6 IB8S Pt02 discrepancy,
     # slot 9 OB8S Pt00 short circuit.
-    faulted_rack[3] = module("1734-IB8S/B", 0x30, 0x300, faults={(0x09, 2): 2})
-    faulted_rack[5] = module("1734-IB8S/B", 0x30, 0x302, faults={(0x3D, 3): 4})
-    faulted_rack[8] = module("1734-OB8S/B", 0x31, 0x402, faults={(0x3B, 1): 3})
+    faulted_rack[3] = safety_module(15, 0x300, faults={(0x09, 2): 2})
+    faulted_rack[5] = safety_module(15, 0x302, faults={(0x3D, 3): 4})
+    faulted_rack[8] = safety_module(16, 0x402, faults={(0x3B, 1): 3})
     bad_card = {
         "ip": "127.0.0.3",
         "identity": identity_bytes(1, 12, 196, 7, 14, 0x0025, 0xC0FFEE03, "1734-AENTR/C Ethernet Adapter"),

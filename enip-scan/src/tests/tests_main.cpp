@@ -541,19 +541,44 @@ static void test_column_text()
     check(table_device_modules(rack, false) == 3 && table_device_modules(rack, true) == 2 &&
               table_device_bad_modules(rack) == 2,
           "standard, safety and bad modules counted apart");
+    // Type and code from 1734-UM013 p.98; the names say nothing.
+    struct SafetyCase
+    {
+        uint16_t type;
+        uint16_t code;
+        const char* catalog;
+    };
+    const SafetyCase cases[] = {
+        { 35, 15, "1734-IB8S" }, { 35, 16, "1734-OB8S" }, { 35, 32, "1734-OBV2S" },
+        { 42, 1, "1734-IE4S" },
+    };
     Identity module;
     module.valid = true;
-    const char* safety[] = { "1734-IB8S/B", "1734-OB8S/A", "1734-OBV2S/B", "1734-IE4S/A" };
-    for (const char* name : safety)
+    module.vendor = 1;
+    for (const SafetyCase& item : cases)
     {
-        module.product_name = name;
-        check(probe_is_safety_module(module), "safety module by catalog number");
+        module.device_type = item.type;
+        module.product_code = item.code;
+        check(probe_is_safety_module(module) &&
+                  std::string(probe_safety_catalog(module)) == item.catalog,
+              "safety module by type and code");
     }
-    const char* standard[] = { "1734-IB8/C", "1734-OB8E/C", "1734-IE4C/C", "1734-OB2EP/C" };
+    module.device_type = 7;
+    module.product_code = 15;
+    check(!probe_is_safety_module(module) && probe_safety_catalog(module)[0] == 0,
+          "a standard module with the same product code isn't safety");
+
+    // Names as real modules report them, with type and code that say nothing.
+    module.product_code = 0;
+    module.product_name = "A-B 1734-IB8S 8 In";
+    check(probe_is_safety_module(module) &&
+              std::string(probe_safety_catalog(module)) == "1734-IB8S",
+          "real IB8S by its name");
+    const char* standard[] = { "1734-IB8 8 PT 24VDC SINK IN", "1734-OB8E 8 PT 24VDC SOURCE OUT" };
     for (const char* name : standard)
     {
         module.product_name = name;
-        check(!probe_is_safety_module(module), "standard module by catalog number");
+        check(!probe_is_safety_module(module), "real standard module by its name");
     }
 
     const int device_problem_columns[] = { COLUMN_RESULT, COLUMN_STATUS, COLUMN_RING,
@@ -650,20 +675,20 @@ static void test_column_text()
 // The POINT Guard fault causes decode as 1734-UM013 Tables 25-29 list them.
 static void test_details_text()
 {
-    check(std::string(details_safety_kind("1734-IB8S/B Safety Input")) == "Safety input",
+    check(std::string(details_safety_kind("1734-IB8S")) == "Safety input",
           "IB8S is a safety input");
-    check(std::string(details_safety_kind("1734-OB8S/B")) == "Safety output",
+    check(std::string(details_safety_kind("1734-OB8S")) == "Safety output",
           "OB8S is a safety output");
     check(details_safety_kind("1734-IB8/C")[0] == 0, "a standard IB8 isn't a safety module");
-    check(details_fault_text("1734-IB8S/B", false, 4) == "Discrepancy error",
+    check(details_fault_text("1734-IB8S", false, 4) == "Discrepancy error",
           "IB8S input code 4");
-    check(details_fault_text("1734-IB8S/B", true, 2) == "Overload detected",
+    check(details_fault_text("1734-IB8S", true, 2) == "Overload detected",
           "IB8S test output code 2");
-    check(details_fault_text("1734-OB8S/B", false, 3) == "Short circuit detected",
+    check(details_fault_text("1734-OB8S", false, 3) == "Short circuit detected",
           "OB8S code 3");
-    check(details_fault_text("1734-OB8S/B", false, 9) == "Short circuit detected at safety output",
+    check(details_fault_text("1734-OB8S", false, 9) == "Short circuit detected at safety output",
           "OB8S code 9");
-    check(details_fault_text("1734-OB8S/B", false, 6) == "Code 6", "OB8S unused code 6");
+    check(details_fault_text("1734-OB8S", false, 6) == "Code 6", "OB8S unused code 6");
     check(details_fault_text("1734-IE4S", false, 1) == "No error", "IE4S code 1 is no error");
     check(details_fault_text("1734-IE4S", false, 105).find("Module fault 105") == 0,
           "IE4S module fault");
@@ -671,7 +696,8 @@ static void test_details_text()
     DeviceReport rack;
     ModuleSlot safety;
     safety.identity.valid = true;
-    safety.identity.product_name = "1734-OB8S/B";
+    safety.identity.vendor = 1;
+    safety.identity.product_name = "A-B 1734-OB8S 8 Out";
     check(!details_has_product_data(rack), "an empty rack has no product data");
     rack.modules.push_back(safety);
     check(details_has_product_data(rack), "a rack with a safety module has product data");
@@ -738,9 +764,10 @@ static void fill_sort_device(DeviceReport& report, int rank)
     report.modules.push_back(good);
     for (int i = 0; i < rank; i++)
     {
-        good.identity.product_name = "1734-IB8/C";
+        good.identity.vendor = 1;
+        good.identity.device_type = 7;
         report.modules.push_back(good);
-        good.identity.product_name = "1734-IB8S/B";
+        good.identity.device_type = 35;
         report.modules.push_back(good);
     }
     for (int i = 0; i < bad_modules[rank]; i++)
@@ -1275,7 +1302,7 @@ static int run_fuzz(int iterations, uint32_t seed)
         scan_expand_range(text, addresses, error);
         uint32_t address = 0;
         enip_parse_ip(text, address);
-        details_fault_text(fuzz_below(2) ? "1734-IB8S/B" : text, fuzz_below(2) == 0,
+        details_fault_text(fuzz_below(2) ? "1734-IB8S" : text, fuzz_below(2) == 0,
                            (int)fuzz_next());
     }
     log_output("fuzz: %d rounds (seed %u), %llu inputs parsed as valid, %llu ms, no crash",

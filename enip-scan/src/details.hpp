@@ -76,9 +76,9 @@ void details_cancel(DetailsJob& job);
 // True if this device has product-specific data to show (an AENTR with safety modules).
 bool details_has_product_data(const DeviceReport& report);
 
-// The safety module kind for a product name ("1734-IB8S/B ..."), or "" if it isn't one we
+// The safety module kind for a catalog number (probe_safety_catalog), or "" if it isn't one we
 // know how to read.
-const char* details_safety_kind(const std::string& product);
+const char* details_safety_kind(const std::string& catalog);
 
 // The fault cause text for a safety module point's code, per 1734-UM013 Tables 25-29.
-std::string details_fault_text(const std::string& product, bool test_output, int code);
+std::string details_fault_text(const std::string& catalog, bool test_output, int code);

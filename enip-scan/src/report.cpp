@@ -248,6 +248,7 @@ std::string report_modules_csv(const std::vector<DeviceReport>& reports)
     add_text(row, "Revision");
     add_text(row, "Serial");
     add_text(row, "Vendor");
+    add_text(row, "Device Type");
     add_text(row, "Product Code");
     add_text(row, "Status Word");
     add_text(row, "Status");
@@ -271,6 +272,7 @@ std::string report_modules_csv(const std::vector<DeviceReport>& reports)
                 add_text(row, revision);
                 add_hex(row, identity.serial, 8);
                 add_number(row, identity.vendor);
+                add_number(row, identity.device_type);
                 add_number(row, identity.product_code);
                 add_hex(row, identity.status, 4);
                 add_text(row, probe_identity_status_text(identity.status));
@@ -278,7 +280,7 @@ std::string report_modules_csv(const std::vector<DeviceReport>& reports)
             }
             else
             {
-                for (int i = 0; i < 7; i++)
+                for (int i = 0; i < 8; i++)
                 {
                     add_text(row, "");
                 }

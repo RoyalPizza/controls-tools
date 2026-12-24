@@ -65,7 +65,7 @@ enum class CauseTable
 // which code means no error.
 struct SafetyRead
 {
-    const char* catalog;    // product name prefix
+    const char* catalog;    // as probe_safety_catalog gives it
     const char* kind;       // shown in the window
     bool test_output;       // the IB8S test outputs
     uint16_t class_id;
@@ -84,7 +84,6 @@ constexpr SafetyRead SAFETY_READS[] = {
     { "1734-IE4S", "Safety analog input", false, 0x49, 4, 0x06, 1, CauseTable::ANALOG_INPUT },
 };
 
-static bool starts_with(const std::string& text, const char* prefix);
 static void read_safety_module(EnipSession& session, const ModuleSlot& module,
                                const ProbeSettings& settings, volatile LONG* cancel, bool& lost,
                                SafetyModuleDetails& out);
@@ -120,7 +119,7 @@ void details_read(const DeviceReport& report, const ProbeSettings& settings,
             details.error = "stopped (another Details read was asked for)";
             break;
         }
-        if (!module.identity.valid || details_safety_kind(module.identity.product_name)[0] == 0)
+        if (details_safety_kind(probe_safety_catalog(module.identity))[0] == 0)
         {
             continue;
         }
@@ -196,7 +195,7 @@ bool details_has_product_data(const DeviceReport& report)
 {
     for (const ModuleSlot& module : report.modules)
     {
-        if (module.identity.valid && details_safety_kind(module.identity.product_name)[0] != 0)
+        if (details_safety_kind(probe_safety_catalog(module.identity))[0] != 0)
         {
             return true;
         }
@@ -204,11 +203,11 @@ bool details_has_product_data(const DeviceReport& report)
     return false;
 }
 
-const char* details_safety_kind(const std::string& product)
+const char* details_safety_kind(const std::string& catalog)
 {
     for (const SafetyRead& read : SAFETY_READS)
     {
-        if (starts_with(product, read.catalog))
+        if (catalog == read.catalog)
         {
             return read.kind;
         }
@@ -216,11 +215,11 @@ const char* details_safety_kind(const std::string& product)
     return "";
 }
 
-std::string details_fault_text(const std::string& product, bool test_output, int code)
+std::string details_fault_text(const std::string& catalog, bool test_output, int code)
 {
     for (const SafetyRead& read : SAFETY_READS)
     {
-        if (!starts_with(product, read.catalog) || read.test_output != test_output)
+        if (catalog != read.catalog || read.test_output != test_output)
         {
             continue;
         }
@@ -258,20 +257,16 @@ std::string details_fault_text(const std::string& product, bool test_output, int
     return "Code " + std::to_string(code);
 }
 
-static bool starts_with(const std::string& text, const char* prefix)
-{
-    return text.compare(0, strlen(prefix), prefix) == 0;
-}
-
 // Every point of one module: Get_Attribute_Single on its diagnostic object, instance point+1,
 // routed through the adapter's backplane to its slot.
 static void read_safety_module(EnipSession& session, const ModuleSlot& module,
                                const ProbeSettings& settings, volatile LONG* cancel, bool& lost,
                                SafetyModuleDetails& out)
 {
+    std::string catalog = probe_safety_catalog(module.identity);
     for (const SafetyRead& read : SAFETY_READS)
     {
-        if (!starts_with(module.identity.product_name, read.catalog))
+        if (catalog != read.catalog)
         {
             continue;
         }
@@ -308,9 +303,9 @@ static void read_safety_module(EnipSession& session, const ModuleSlot& module,
                 CipReader bytes = cip_reader(reply.data);
                 fault.code = cip_read_u8(bytes);
                 fault.valid = bytes.ok;
-                fault.text = fault.valid ? details_fault_text(module.identity.product_name,
-                                                              read.test_output, fault.code)
-                                         : "Not read: short reply";
+                fault.text = fault.valid
+                                 ? details_fault_text(catalog, read.test_output, fault.code)
+                                 : "Not read: short reply";
                 // Report "no error" as 0 for every kind (the IE4S uses 1 for it, and its 0 means
                 // reserved, which is not fine).
                 if (fault.valid && read.ok_code != 0)
