@@ -13,11 +13,13 @@
 - **CPU units.** devices.csv has "CPU (Raw Value)" (Connection Manager attribute 11). Compare
   one adapter's value with its web page (30.5% there; 305 here would mean tenths of a percent),
   then add a CPU % column to Devices and Details.
-- **Read Web Pages on a real adapter.** Declined 2026-12-21, asked for again 2026-12-23: a separate
-  button, never part of Refresh. Built and tested against `tools/fake_web.py` only. Needed from a
-  real AENTR: the `snapshots\<date_time>_web` folder (it holds the pages' source), or photos of
-  its files, to confirm the page addresses, labels and kind of login. HTTP Basic and Digest logins
-  work; a login form or https would still have to be built.
+- **Form login for Read Web Pages.** A real 1734-AENTR (2026-12-23) logs in through `login.html`
+  (inputs `username` and `password`, id `newpwd1`, no form tag: a script sends it). The values are
+  on `ModuleDiags.html` with the labels the parser knows. Needed: `LOGIN.txt` from 0.9.0, or the
+  login request from the browser. Also check that the page has the numbers without its scripts.
+- **Forced password change** (`/config/SetPassword.html`). The owner is fine with the tool setting a
+  password there: an optional New Password box, only for adapters that insist. Needs the
+  request it sends, and an exception in CLAUDE.md's read-only rule.
 
 ## Ideas offered, not yet asked for
 

@@ -1,19 +1,25 @@
 #include "gui/web_view.hpp"
 
+#include "file.hpp"
 #include "gui/theme.hpp"
+#include "utf8.hpp"
 
 #include "imgui.h"
 
+#include <commdlg.h>
+#include <shellapi.h>
+
 #include <cstdio>
 
-constexpr float WINDOW_WIDTH = 860.0f; // at 100%
+constexpr float WINDOW_WIDTH = 1080.0f; // at 100%
 constexpr float WINDOW_HEIGHT = 520.0f;
 constexpr float LOGIN_WIDTH = 200.0f;
-constexpr int TABLE_COLUMNS = 6;
+constexpr int TABLE_COLUMNS = 8;
 
 static void draw_rows(WebView& view, float height);
 static void start_read(WebView& view, const std::string& snapshots_folder, HWND notify,
                        UINT message);
+static void export_csv(WebView& view, HWND owner);
 static std::string count_text(const ReadValue& current, const ReadValue& limit);
 
 void web_view_open(WebView& view, const std::vector<DeviceReport>& reports)
@@ -173,6 +179,24 @@ void web_view_draw(WebView& view, float dpi_scale, const std::string& snapshots_
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
+    ImGui::BeginDisabled(view.scan.running || view.rows.empty());
+    if (ImGui::Button("Export CSV..."))
+    {
+        export_csv(view, notify);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(view.scan.running || view.scan.folder.empty());
+    if (ImGui::Button("Open Folder"))
+    {
+        std::vector<wchar_t> folder;
+        if (utf8_to_wide(view.scan.folder, folder))
+        {
+            ShellExecuteW(nullptr, L"open", folder.data(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
     if (ImGui::Button("Close"))
     {
         view.open = false;
@@ -214,6 +238,8 @@ static void draw_rows(WebView& view, float height)
     ImGui::TableSetupColumn("I/O (Open / Limit)");
     ImGui::TableSetupColumn("I/O Max Seen");
     ImGui::TableSetupColumn("Messages (Open / Limit)");
+    ImGui::TableSetupColumn("Uptime");
+    ImGui::TableSetupColumn("CPU");
     ImGui::TableSetupColumn("Result", ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableHeadersRow();
     for (size_t i = 0; i < view.rows.size(); i++)
@@ -236,6 +262,10 @@ static void draw_rows(WebView& view, float height)
             found.io_max.valid ? std::to_string(found.io_max.value).c_str() : "-");
         ImGui::TableNextColumn();
         ImGui::TextUnformatted(count_text(found.message_current, found.message_limit).c_str());
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(found.uptime.empty() ? "-" : found.uptime.c_str());
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(found.cpu.empty() ? "-" : found.cpu.c_str());
         ImGui::TableNextColumn();
         std::string outcome = web_outcome_text(row.result.outcome);
         if (!row.result.error.empty())
@@ -280,6 +310,34 @@ static void start_read(WebView& view, const std::string& snapshots_folder, HWND 
     {
         view.status = "Couldn't start (see enip-scan.log).";
     }
+}
+
+// Asks where, then saves every adapter in the window with its last result.
+static void export_csv(WebView& view, HWND owner)
+{
+    wchar_t path[MAX_PATH] = L"connections.csv";
+    OPENFILENAMEW dialog = {};
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = owner;
+    dialog.lpstrFilter = L"CSV files\0*.csv\0";
+    dialog.lpstrFile = path;
+    dialog.nMaxFile = MAX_PATH;
+    dialog.lpstrTitle = L"Export CSV";
+    dialog.lpstrDefExt = L"csv";
+    dialog.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetSaveFileNameW(&dialog))
+    {
+        return; // cancelled
+    }
+    std::vector<WebResult> results;
+    for (const WebRow& row : view.rows)
+    {
+        results.push_back(row.result);
+    }
+    std::string name;
+    bool saved = utf8_from_wide(path, name) && file_write_all(name, web_scan_csv(results));
+    view.status = saved ? "Exported to " + name
+                        : "Couldn't save the CSV. Is it open in Excel? (see enip-scan.log)";
 }
 
 static std::string count_text(const ReadValue& current, const ReadValue& limit)

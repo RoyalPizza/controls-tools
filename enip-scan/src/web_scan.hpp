@@ -72,5 +72,5 @@ void web_scan_shutdown(WebScan& scan);
 // "Password change needed", ... for the results table.
 const char* web_outcome_text(WebOutcome outcome);
 
-// The results as CSV text: name, IP, result and the six connection counts.
+// The results as CSV text, one row per adapter: IP, name, connections, CPU, uptime, result.
 std::string web_scan_csv(const std::vector<WebResult>& results);

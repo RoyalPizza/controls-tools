@@ -854,6 +854,7 @@ static int run_web(const char* host, const char* out_folder)
     log_output("message connections: %s in use, limit %s, max observed %s",
                value_text(found.message_current).c_str(), value_text(found.message_limit).c_str(),
                value_text(found.message_max).c_str());
+    log_output("uptime %s, CPU %s", found.uptime.c_str(), found.cpu.c_str());
     log_output("pages saved to %s", folder.c_str());
     return result.outcome == WebOutcome::OK ? 0 : 1;
 }
@@ -954,12 +955,31 @@ static void test_web_connections()
     check(!found.message_current.valid, "an empty cell is not a value");
     check(!web_parse_connections("<p>Home</p>", found), "page without connections");
 
+    // The layout of a real 1734-AENTR's ModuleDiags.html.
+    check(web_parse_connections("<tr><td width=\"250\">CPU\nUtilization</td><td id=\"cpu\"><div>"
+                                "2.1%</div></td></tr><tr><td>Module Uptime</td><td>"
+                                "<div id=\"uptime\">\n03h:41m:38s</div></td></tr>"
+                                "<tr><td>Current CIP I/O Connections</td><td>\n<div id=\"ioconn\">"
+                                "3</div></td></tr>",
+                                found) &&
+              found.io_current.value == 3 && found.uptime == "03h:41m:38s" && found.cpu == "2.1%",
+          "uptime, CPU and connections in divs");
+    check(!web_parse_connections("<td>Current CIP I/O Connections</td><td><div id=\"ioconn\">"
+                                 "</div></td><td>CIP I/O Connection Limit</td>",
+                                 found),
+          "values a script fills in later aren't there");
+    check(web_login_lines("a\nb\nc\nd\nx.send(user)\ne\nf\ng\n") ==
+              "3: c\n4: d\n5: x.send(user)\n6: e\n7: f\n",
+          "login lines with their neighbours");
+
     WebResult result;
     result.name = "RACK, A";
     result.ip = "10.1.1.20";
     result.outcome = WebOutcome::OK;
     result.connections.io_current = { true, 12 };
-    check(web_scan_csv({ result }).find("\"RACK, A\",10.1.1.20,OK,12,,,,,\r\n") !=
+    result.connections.io_limit = { true, 20 };
+    result.connections.cpu = "2.1%";
+    check(web_scan_csv({ result }).find("10.1.1.20,\"RACK, A\",12,20,60%,2.1%,,,,,,OK\r\n") !=
               std::string::npos,
           "web CSV row");
 
@@ -1207,6 +1227,7 @@ static int run_fuzz(int iterations, uint32_t seed)
         WebConnections web_found;
         web_parse_connections(text, web_found);
         web_password_fields(text);
+        web_login_lines(text);
         IniFile ini;
         std::vector<int> bad_lines;
         ini_parse(text, ini, bad_lines);

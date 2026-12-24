@@ -13,6 +13,8 @@ constexpr int HTTP_UNAUTHORIZED = 401;
 constexpr int MAX_PORT = 65535;
 constexpr size_t MAX_DIGITS = 9;
 constexpr size_t MAX_ENTITY = 10;
+constexpr size_t LOGIN_LINE_CONTEXT = 2; // lines kept before and after one about the login
+constexpr size_t MAX_LOGIN_LINE = 400;
 
 // A link with any of these in its address or text is never opened.
 constexpr const char* UNSAFE_WORDS[] = {
@@ -28,6 +30,12 @@ constexpr const char* SKIPPED_EXTENSIONS[] = { ".gif", ".jpg", ".jpeg", ".png", 
 // A quoted text ending in one of these is taken as a page (menus built by script).
 constexpr const char* PAGE_EXTENSIONS[] = { ".htm", ".html", ".asp", ".shtml",
                                             ".js",  ".xml",  ".cgi" };
+
+constexpr const char* LOGIN_WORDS[] = {
+    "password", "pwd",   "username", "loginbutton", "submitbtn", "login(", "xmlhttp", "ajax",
+    ".open(",   ".send(", "fetch(",   "\"post\"",    "'post'",    "md5",    "sha1",    "sha256",
+    "encrypt",  "btoa",   "base64",  "cookie",      "token",     "session",
+};
 
 struct Entity
 {
@@ -56,6 +64,7 @@ static void find_quoted_pages(const std::string& html, const std::string& host,
                               const std::string& page_path, std::vector<WebLink>& links);
 static bool parse_number(std::string_view text, ReadValue& value);
 static ReadValue find_value(const std::vector<std::string>& texts, const char* label);
+static std::string find_text(const std::vector<std::string>& texts, const char* label);
 
 bool web_open(WebSession& web, const std::string& host, int timeout_ms)
 {
@@ -307,6 +316,47 @@ int web_password_fields(const std::string& html)
     return count;
 }
 
+std::string web_login_lines(const std::string& text)
+{
+    std::vector<std::string> lines;
+    std::vector<bool> keep;
+    size_t at = 0;
+    while (at < text.size())
+    {
+        size_t end = std::min(text.find('\n', at), text.size());
+        lines.push_back(tidy(std::string_view(text).substr(at, end - at)));
+        at = end + 1;
+    }
+    keep.assign(lines.size(), false);
+    for (size_t i = 0; i < lines.size(); i++)
+    {
+        std::string lowered = lower(lines[i]);
+        for (const char* word : LOGIN_WORDS)
+        {
+            if (lowered.find(word) == std::string::npos)
+            {
+                continue;
+            }
+            size_t first = i > LOGIN_LINE_CONTEXT ? i - LOGIN_LINE_CONTEXT : 0;
+            for (size_t j = first; j <= i + LOGIN_LINE_CONTEXT && j < lines.size(); j++)
+            {
+                keep[j] = true;
+            }
+            break;
+        }
+    }
+    std::string out;
+    for (size_t i = 0; i < lines.size(); i++)
+    {
+        if (keep[i] && !lines[i].empty())
+        {
+            out += std::to_string(i + 1) + ": " + lines[i].substr(0, MAX_LOGIN_LINE) +
+                   (lines[i].size() > MAX_LOGIN_LINE ? " ..." : "") + "\n";
+        }
+    }
+    return out;
+}
+
 void web_page_texts(const std::string& html, std::vector<std::string>& texts)
 {
     texts.clear();
@@ -354,6 +404,8 @@ bool web_parse_connections(const std::string& html, WebConnections& out)
     out.io_current = find_value(texts, "current cip i/o connections");
     out.io_limit = find_value(texts, "cip i/o connection limit");
     out.io_max = find_value(texts, "max i/o connections observed");
+    out.uptime = find_text(texts, "module uptime");
+    out.cpu = find_text(texts, "cpu utilization");
     return out.message_current.valid || out.message_limit.valid || out.message_max.valid ||
            out.io_current.valid || out.io_limit.valid || out.io_max.valid;
 }
@@ -748,4 +800,18 @@ static ReadValue find_value(const std::vector<std::string>& texts, const char* l
         }
     }
     return value;
+}
+
+// The text right after a label (lower case), if it starts with a digit; else "".
+static std::string find_text(const std::vector<std::string>& texts, const char* label)
+{
+    for (size_t i = 0; i + 1 < texts.size(); i++)
+    {
+        const std::string& next = texts[i + 1];
+        if (lower(texts[i]).rfind(label, 0) == 0 && next[0] >= '0' && next[0] <= '9')
+        {
+            return next;
+        }
+    }
+    return "";
 }

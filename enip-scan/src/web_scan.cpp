@@ -8,11 +8,14 @@
 constexpr int WEB_TIMEOUT_MS = 5000;
 constexpr size_t MAX_PAGES = 40;
 constexpr size_t MAX_FILE_NAME = 60;
+constexpr int MAX_LOGIN_SCRIPTS = 15;
 constexpr int HTTP_OK = 200;
 constexpr int HTTP_REDIRECT_FIRST = 300;
 constexpr int HTTP_REDIRECT_LAST = 399;
 constexpr int HTTP_UNAUTHORIZED = 401;
 constexpr const char* CSV_NAME = "web_connections.csv";
+constexpr const char* OVERVIEW_PATH = "/ModuleDiags.html"; // on a real 1734-AENTR
+constexpr const char* LOGIN_FILE_NAME = "LOGIN.txt";
 
 static DWORD WINAPI web_scan_thread(LPVOID parameter);
 static void read_pages(WebSession& web, WebResult& result, const std::string& folder,
@@ -21,6 +24,8 @@ static void add_pages(const WebSession& web, const std::string& path, const WebR
                       std::vector<WebLink>& pages);
 static void save_page(const std::string& folder, int number, const std::string& path,
                       const WebReply& reply);
+static void save_login(WebSession& web, WebResult& result, const std::string& folder,
+                       const std::string& path, const WebReply& reply);
 static std::string plain_name(const std::string& text);
 static std::string csv_text(const std::string& text);
 static std::string csv_number(const ReadValue& value);
@@ -124,7 +129,7 @@ const char* web_outcome_text(WebOutcome outcome)
         case WebOutcome::PASSWORD_CHANGE:
             return "Password change needed";
         case WebOutcome::LOGIN_FORM:
-            return "Login form (not supported yet)";
+            return "Login form: send LOGIN.txt";
         case WebOutcome::NOT_FOUND:
             return "Connections not found in its pages";
         case WebOutcome::STOPPED:
@@ -135,22 +140,28 @@ const char* web_outcome_text(WebOutcome outcome)
 
 std::string web_scan_csv(const std::vector<WebResult>& results)
 {
-    std::string text = "Name,IP,Result,I/O Connections,I/O Connection Limit,"
-                       "I/O Connections Max Observed,Message Connections,"
-                       "Message Connection Limit,Message Connections Max Observed\r\n";
+    std::string text = "IP,Name,Current CIP I/O Connections,CIP I/O Connection Limit,"
+                       "Connection Utilization,CPU Utilization,Module Uptime,"
+                       "Max I/O Connections Observed,Current CIP MSG Connections,"
+                       "CIP MSG Connection Limit,Max MSG Connections Observed,Result\r\n";
     for (const WebResult& result : results)
     {
         const WebConnections& found = result.connections;
-        text += csv_text(result.name) + "," + result.ip + "," +
-                csv_text(web_outcome_text(result.outcome));
-        const ReadValue values[] = { found.io_current,      found.io_limit,      found.io_max,
-                                     found.message_current, found.message_limit,
-                                     found.message_max };
-        for (const ReadValue& value : values)
+        std::string use;
+        if (found.io_current.valid && found.io_limit.valid && found.io_limit.value > 0)
         {
-            text += "," + csv_number(value);
+            constexpr double PERCENT = 100.0;
+            char percent[32];
+            snprintf(percent, sizeof(percent), "%.0f%%",
+                     PERCENT * found.io_current.value / found.io_limit.value);
+            use = percent;
         }
-        text += "\r\n";
+        text += result.ip + "," + csv_text(result.name) + "," + csv_number(found.io_current) +
+                "," + csv_number(found.io_limit) + "," + use + "," + csv_text(found.cpu) + "," +
+                csv_text(found.uptime) + "," + csv_number(found.io_max) + "," +
+                csv_number(found.message_current) + "," + csv_number(found.message_limit) + "," +
+                csv_number(found.message_max) + "," + csv_text(web_outcome_text(result.outcome)) +
+                "\r\n";
     }
     return text;
 }
@@ -187,7 +198,7 @@ static DWORD WINAPI web_scan_thread(LPVOID parameter)
     return 0;
 }
 
-// Opens the known page, then the home page and every safe page they lead to, one at a time,
+// Opens the known page, the usual overview page, then the home page and every safe page they lead to, one at a time,
 // until one shows the connections.
 static void read_pages(WebSession& web, WebResult& result, const std::string& folder,
                        std::string& known_path, volatile LONG* stop)
@@ -196,6 +207,10 @@ static void read_pages(WebSession& web, WebResult& result, const std::string& fo
     if (!known_path.empty())
     {
         pages.push_back({ .path = known_path, .text = "" });
+    }
+    if (known_path != OVERVIEW_PATH)
+    {
+        pages.push_back({ .path = OVERVIEW_PATH, .text = "" });
     }
     if (known_path != "/")
     {
@@ -240,6 +255,7 @@ static void read_pages(WebSession& web, WebResult& result, const std::string& fo
         {
             result.outcome =
                 password_fields > 1 ? WebOutcome::PASSWORD_CHANGE : WebOutcome::LOGIN_FORM;
+            save_login(web, result, folder, path, reply);
             return;
         }
         if (reply.status == HTTP_OK && web_parse_connections(reply.body, result.connections))
@@ -307,6 +323,38 @@ static void save_page(const std::string& folder, int number, const std::string& 
                    "GET " + path + "\nstatus " + std::to_string(reply.status) + "\ntype " +
                        reply.content_type + "\nlocation " + reply.location + "\nlogin " +
                        reply.authenticate + "\n\n" + reply.body);
+}
+
+// Saves the scripts a login page uses, and the lines of the page and scripts about logging in
+// as one short file: what is needed to build that login. Sends no login.
+static void save_login(WebSession& web, WebResult& result, const std::string& folder,
+                       const std::string& path, const WebReply& reply)
+{
+    std::string text = "== " + path + "\n" + web_login_lines(reply.body);
+    std::vector<WebLink> links;
+    web_find_links(reply.body, web.host, path, links);
+    int scripts = 0;
+    for (const WebLink& link : links)
+    {
+        std::string file = link.path.substr(0, link.path.find('?'));
+        if (file.size() < 3 || file.compare(file.size() - 3, 3, ".js") != 0 ||
+            scripts == MAX_LOGIN_SCRIPTS)
+        {
+            continue;
+        }
+        scripts++;
+        WebReply script;
+        if (!web_get(web, link.path, script))
+        {
+            log_warning("web: %s %s: %s", web.host.c_str(), link.path.c_str(),
+                        web.error.c_str());
+            continue;
+        }
+        result.pages++;
+        save_page(folder, result.pages, link.path, script);
+        text += "\n== " + link.path + "\n" + web_login_lines(script.body);
+    }
+    file_write_all(folder + LOGIN_FILE_NAME, text);
 }
 
 // Text as part of a file name: letters, digits and dots stay, the rest becomes _.

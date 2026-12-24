@@ -13,6 +13,7 @@ import base64
 import hashlib
 import http.server
 import re
+import socketserver
 import threading
 
 USER, PASSWORD, REALM, NONCE = "admin", "secret", "1734-AENTR", "abc123"
@@ -26,6 +27,18 @@ OVERVIEW = """<table><tr><td>CIP Connection Statistics</td></tr>
 <tr><td>Current CIP I/O Connections</td><td>12</td></tr>
 <tr><td>CIP I/O Connection Limit</td><td>20</td></tr>
 <tr><td>Max I/O Connections Observed</td><td>14</td></tr></table>"""
+OVERVIEW += """<tr><td>CPU Utilization</td><td id="cpu"><div>2.1%</div></td></tr>
+<tr><td>Module Uptime</td><td><div id="uptime">03h:41m:38s</div></td></tr>"""
+LOGIN = """<html><head><script src="login.js"></script></head><body>
+<input name="username" id="username" type="text">
+<input name="password" id="newpwd1" type="password"><div id="loginButton2"></div></body></html>"""
+LOGIN_SCRIPT = """function a() {}
+function login() {
+  var request = new XMLHttpRequest();
+  request.open("POST", "/made-up-login", true);
+  request.send("username=" + username.value);
+}
+"""
 PAGES = {"/": FRAMES, "/menu.htm": MENU, "/home.htm": "<p>Home</p>",
          "/diag/overview.asp": OVERVIEW}
 
@@ -41,6 +54,13 @@ def digest_ok(header, method):
     second = md5(f"{method}:{fields.get('uri')}")
     middle = f"{NONCE}:{fields.get('nc')}:{fields.get('cnonce')}:{fields.get('qop')}"
     return fields.get("response") == md5(f"{first}:{middle}:{second}")
+
+
+class Server(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer looks its own name up here, which takes seconds per address.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -71,7 +91,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if port == 8084:
             return self.reply(200, "<form>New <input type=password><input type=password></form>")
         if port == 8085:
-            return self.reply(200, "<form><input name=u><input type='password'></form>")
+            # As a real 1734-AENTR: every page leads to a login page driven by a script.
+            pages = {"/login.html": LOGIN, "/login.js": LOGIN_SCRIPT}
+            if self.path in pages:
+                return self.reply(200, pages[self.path])
+            return self.reply(302, "", [("Location", "/login.html")])
         if port == 8086:
             return self.reply(302, "", [("Location", "https://127.0.0.1/")])
         page = PAGES.get(self.path)
@@ -90,7 +114,7 @@ def main():
     places += [("127.0.0.2", 8080, 8083), ("127.0.0.3", 8080, 8084), ("127.0.0.4", 8080, 8082),
                ("127.0.0.8", 8080, 8081)]
     for ip, port, kind in places:
-        server = http.server.ThreadingHTTPServer((ip, port), Handler)
+        server = Server((ip, port), Handler)
         server.kind = kind
         threading.Thread(target=server.serve_forever, daemon=True).start()
     print("fake web servers on 127.0.0.1:8081-8086. Ctrl+C stops.", flush=True)

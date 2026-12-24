@@ -40,7 +40,8 @@ struct WebLink
     std::string text;
 };
 
-// The connection counts on the Diagnostic Overview page (1734-UM011, Adapter Web Pages).
+// What the Diagnostic Overview page shows (1734-UM011, Adapter Web Pages): connection counts,
+// and the uptime and CPU use as the page writes them ("03h:41m:38s"), "" if missing.
 struct WebConnections
 {
     ReadValue message_current;
@@ -49,6 +50,8 @@ struct WebConnections
     ReadValue io_current;
     ReadValue io_limit;
     ReadValue io_max;
+    std::string uptime;
+    std::string cpu;
 };
 
 // Prepares a session to host ("10.1.1.20" or "10.1.1.20:8080"). Sends nothing yet. Returns false
@@ -79,8 +82,12 @@ bool web_link_is_safe(const WebLink& link);
 // The number of password fields in a page: 1 is a login form, 2 or more a password change.
 int web_password_fields(const std::string& html);
 
+// The lines of a page or script that have to do with logging in, with their neighbours, each
+// starting with its line number. For finding out how an unknown login form works.
+std::string web_login_lines(const std::string& text);
+
 // The texts a page shows, in order, one per table cell or other element.
 void web_page_texts(const std::string& html, std::vector<std::string>& texts);
 
-// Reads the connection counts from a page. Returns false if it has none of them.
+// Reads the overview's values from a page. Returns false if it has no connection count.
 bool web_parse_connections(const std::string& html, WebConnections& out);
