@@ -536,6 +536,26 @@ static void test_module_sort()
 // problem (red text or a red count) has troubleshooting with all three parts.
 static void test_column_text()
 {
+    DeviceReport rack;
+    fill_sort_device(rack, 2); // three standard, two safety, two that didn't answer
+    check(table_device_modules(rack, false) == 3 && table_device_modules(rack, true) == 2 &&
+              table_device_bad_modules(rack) == 2,
+          "standard, safety and bad modules counted apart");
+    Identity module;
+    module.valid = true;
+    const char* safety[] = { "1734-IB8S/B", "1734-OB8S/A", "1734-OBV2S/B", "1734-IE4S/A" };
+    for (const char* name : safety)
+    {
+        module.product_name = name;
+        check(probe_is_safety_module(module), "safety module by catalog number");
+    }
+    const char* standard[] = { "1734-IB8/C", "1734-OB8E/C", "1734-IE4C/C", "1734-OB2EP/C" };
+    for (const char* name : standard)
+    {
+        module.product_name = name;
+        check(!probe_is_safety_module(module), "standard module by catalog number");
+    }
+
     const int device_problem_columns[] = { COLUMN_RESULT, COLUMN_STATUS, COLUMN_RING,
                                            COLUMN_RING_STATUS, COLUMN_SUPERVISOR,
                                            COLUMN_WEB_CONNECTIONS,
@@ -716,6 +736,13 @@ static void fill_sort_device(DeviceReport& report, int rank)
     good.identity.valid = true;
     good.identity.status = 0x0065;
     report.modules.push_back(good);
+    for (int i = 0; i < rank; i++)
+    {
+        good.identity.product_name = "1734-IB8/C";
+        report.modules.push_back(good);
+        good.identity.product_name = "1734-IB8S/B";
+        report.modules.push_back(good);
+    }
     for (int i = 0; i < bad_modules[rank]; i++)
     {
         report.modules.push_back(ModuleSlot()); // didn't answer

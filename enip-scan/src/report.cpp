@@ -76,6 +76,8 @@ std::string report_devices_csv(const std::vector<DeviceReport>& reports)
     add_text(row, "Ports");
     add_text(row, "Port Errors");
     add_text(row, "Modules");
+    add_text(row, "Standard Modules");
+    add_text(row, "Safety Modules");
     add_text(row, "Modules Not Answering or Faulted");
     add_text(row, "Read Time (ms)");
     add_text(row, "Requests");
@@ -136,16 +138,22 @@ std::string report_devices_csv(const std::vector<DeviceReport>& reports)
             port_errors += probe_port_error_total(port);
         }
         int bad_modules = 0;
+        int safety_modules = 0;
+        int answered_modules = 0;
         for (const ModuleSlot& module : report.modules)
         {
             if (!module.identity.valid || probe_identity_faulted(module.identity.status))
             {
                 bad_modules++;
             }
+            answered_modules += module.identity.valid ? 1 : 0;
+            safety_modules += probe_is_safety_module(module.identity) ? 1 : 0;
         }
         add_number(row, report.ports.size());
         add_number(row, port_errors);
         add_number(row, report.modules.size());
+        add_number(row, (uint64_t)(answered_modules - safety_modules));
+        add_number(row, (uint64_t)safety_modules);
         add_number(row, (uint64_t)bad_modules);
         add_number(row, (uint64_t)report.read_ms);
         add_number(row, (uint64_t)report.requests);

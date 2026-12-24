@@ -24,6 +24,8 @@ enum DeviceColumn
     COLUMN_WEB_CONNECTIONS, // hidden until Read Web Pages has read an adapter
     COLUMN_COUNTERS,
     COLUMN_PORT_ERRORS = COLUMN_COUNTERS + CONNECTION_COUNTER_COUNT,
+    COLUMN_STANDARD_MODULES,
+    COLUMN_SAFETY_MODULES,
     COLUMN_BAD_MODULES,
     COLUMN_SERIAL,
     COLUMN_FIRST_ERROR,
@@ -154,6 +156,10 @@ void table_sort_modules(std::vector<ModuleRow>& rows, int column, bool descendin
 
 // Errors summed over every port of the device.
 uint64_t table_device_port_errors(const DeviceReport& report);
+
+// Rack modules that answered, safety ones or all the others. A slot that didn't answer is in
+// neither: what is in it isn't known.
+int table_device_modules(const DeviceReport& report, bool safety);
 
 // Rack slots that didn't answer or report a fault.
 int table_device_bad_modules(const DeviceReport& report);

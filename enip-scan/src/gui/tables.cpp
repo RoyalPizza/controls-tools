@@ -165,6 +165,11 @@ void tables_draw_devices(const std::vector<const DeviceReport*>& reports,
         ImGui::TableNextColumn();
         number_cell(!report->ports.empty(), table_device_port_errors(*report), true);
         ImGui::TableNextColumn();
+        number_cell(!report->modules.empty(), (uint64_t)table_device_modules(*report, false),
+                    false);
+        ImGui::TableNextColumn();
+        number_cell(!report->modules.empty(), (uint64_t)table_device_modules(*report, true), false);
+        ImGui::TableNextColumn();
         number_cell(!report->modules.empty(), (uint64_t)table_device_bad_modules(*report), true);
         ImGui::TableNextColumn();
         if (identity.valid)

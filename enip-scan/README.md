@@ -71,6 +71,7 @@ for now), it also logs every request and reply in hex.
 | Devices | DLR (0x47) | Ring or linear, ring status (normal / ring fault / unexpected loop / partial fault / rapid fault), this node's role, active supervisor IP and MAC |
 | Devices | Connection Manager (0x06) | Open requests, open rejects (format, resource, other), close counts, connection timeouts, CPU (raw) |
 | Ports | Ethernet Link (0xF6), every port | Link, speed, duplex, MAC; in/out errors and discards; FCS, alignment and collision counters; traffic counts |
+| Devices | Counted from the Modules table | Standard, safety (POINT Guard) and bad modules per adapter |
 | Modules | Identity of each rack slot, through the adapter's backplane | Catalog, firmware, serial, status; a slot that doesn't answer shows the CIP error |
 
 Counters count from the device's power-up (or from the last counter reset).

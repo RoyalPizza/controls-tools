@@ -114,6 +114,14 @@ constexpr ColumnText DEVICE_TAIL_TEXT[] = {
       "alignment, collisions, MAC errors, errors and discards. Anything above 0 is worth a look "
       "on the Ports tab, which shows which port and which kind. Counts since the device started "
       "or since its counters were last reset." },
+    { "Standard Modules",
+      "Modules in this adapter's rack that aren't safety modules: digital, analog, specialty. Only "
+      "modules that answered are counted; a slot that didn't is in Bad Mod. A dash: no rack was "
+      "read." },
+    { "Safety Modules",
+      "POINT Guard safety modules in this adapter's rack (1734-IB8S, OB8S, OBV2S, IE4S). Each can "
+      "use up to 2 of the adapter's 20 connections (1734-UM013). Only modules that answered are "
+      "counted; a slot that didn't is in Bad Mod. A dash: no rack was read." },
     { "Modules Not Answering or Faulted",
       "Rack slots that didn't answer when asked through the adapter's backplane, or that report "
       "a fault. An empty, failed, unpowered or wrong module shows here. The Modules tab shows "
@@ -378,6 +386,8 @@ constexpr Troubleshooting DEVICE_TAIL_TROUBLE[] = {
     { "0. A few after cables were plugged or unplugged are nothing to worry about.",
       "Any of the port errors: see the Ports tab for which port and which kind.",
       "Ports tab, filter by this device, sort by Error Total." },
+    NO_TROUBLE, // Standard Modules
+    NO_TROUBLE, // Safety Modules
     { "0.",
       "A configured slot that is empty, a failed module, no backplane or field power for that "
       "section (check the 1734-EP24DC or FPD), a bad terminal base, or a chassis size on the "
@@ -625,7 +635,8 @@ constexpr const char* DEVICE_SHORT_NAMES[DEVICE_COLUMN_COUNT] = {
     "Status",        "Ring",         "Ring Status",  "Supervisor",  "I/O Conns",
     "Opens",
     "Open Fmt Rej",  "Open Res Rej", "Open Oth Rej", "Closes",      "Close Fmt Rej",
-    "Close Oth Rej", "Timeouts",     "Port Err",     "Bad Mod",     "Serial",
+    "Close Oth Rej", "Timeouts",     "Port Err",     "Std Mod",     "Safety Mod",
+    "Bad Mod",       "Serial",
     "First Error",
 };
 constexpr const char* PORT_SHORT_NAMES[PORT_COLUMN_COUNT] = {
@@ -785,6 +796,19 @@ uint64_t table_device_port_errors(const DeviceReport& report)
     return total;
 }
 
+int table_device_modules(const DeviceReport& report, bool safety)
+{
+    int count = 0;
+    for (const ModuleSlot& module : report.modules)
+    {
+        if (module.identity.valid && probe_is_safety_module(module.identity) == safety)
+        {
+            count++;
+        }
+    }
+    return count;
+}
+
 int table_device_bad_modules(const DeviceReport& report)
 {
     int count = 0;
@@ -861,6 +885,11 @@ static SortKey device_key(const DeviceReport& report, int column)
                               (double)report.web_io_connections.value);
         case COLUMN_PORT_ERRORS:
             return number_key(!report.ports.empty(), (double)table_device_port_errors(report));
+        case COLUMN_STANDARD_MODULES:
+        case COLUMN_SAFETY_MODULES:
+            return number_key(!report.modules.empty(),
+                              (double)table_device_modules(report,
+                                                           column == COLUMN_SAFETY_MODULES));
         case COLUMN_BAD_MODULES:
             return number_key(!report.modules.empty(),
                               (double)table_device_bad_modules(report));

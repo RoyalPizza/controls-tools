@@ -32,6 +32,9 @@ constexpr uint16_t DLR_CAPABILITY = 12;
 
 constexpr uint16_t CONNECTION_CPU = 11;
 
+// The POINT Guard safety modules (1734-UM013), as their product names start.
+constexpr const char* SAFETY_CATALOGS[] = { "1734-IB8S", "1734-OB8S", "1734-OBV2S", "1734-IE4S" };
+
 // Products by the numbers they report in their Identity (what electronic keying checks), from
 // a real site's devices.csv.
 struct ProductId
@@ -340,6 +343,18 @@ bool probe_can_reset_counters(const Identity& identity)
     }
     // Other series of the adapter report other product codes: their catalog name still says.
     return probe_is_point_adapter(identity);
+}
+
+bool probe_is_safety_module(const Identity& identity)
+{
+    for (const char* catalog : SAFETY_CATALOGS)
+    {
+        if (identity.valid && identity.product_name.rfind(catalog, 0) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool probe_is_point_adapter(const Identity& identity)
