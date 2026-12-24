@@ -2,9 +2,9 @@
 
 Reads every EtherNet/IP device in a list **once** when you press **Refresh**, shows what each one
 says about itself, and saves it as CSV. No polling, no live monitoring (that is PLC work).
-It only reads, with one exception: resetting the Ethernet port counters (statistics only) of
-1734-AENTR adapters and 843ES safety encoders when you ask (see below). It uses none of a device's I/O connections and never
-changes configuration.
+It only reads, except for the counter resets you ask for (statistics only, see below): the
+connection counters of Rockwell devices, and the Ethernet port counters of 1734-AENTR adapters and
+843ES safety encoders. It uses none of a device's I/O connections and never changes configuration.
 
 ![enip-scan after a refresh of seven fake test devices, problems highlighted](docs/screenshots/devices.png)
 
@@ -32,9 +32,14 @@ changes configuration.
    Counters**, or use **Reset All Port Counters...** (it asks first). These are statistics:
    no setting or configuration changes and I/O keeps running. The device is read again
    straight after; the status bar names any device that refused, and the
-   counts from just before go to `enip-scan.log`. The connection counters (Open Requests, Open
-   Rejects, Connection Timeouts) can't be reset this way; they reset when the adapter restarts.
-8. The CSV files are in `snapshots\<date_time>\` next to the exe (**Open CSV folder**). Every refresh
+   counts from just before go to `enip-scan.log`. The connection counters are separate: see
+   the next step.
+8. **Resetting connection counters** (opens, closes, rejects, timeouts), one Rockwell device at a
+   time, the PLC included: right-click its row, **Reset Connection Counters...** (it asks first).
+   It writes zero to those statistics, as RSLinx's Reset Counters does, and nothing else. The counts
+   from just before go to `enip-scan.log`; a refusal shows in the status bar. Not tried on real
+   devices yet.
+9. The CSV files are in `snapshots\<date_time>\` next to the exe (**Open CSV folder**). Every refresh
    gets its own folder, so you can compare two in Excel.
 
 ### Connections in use (Read Web Pages)
@@ -68,7 +73,7 @@ for now), it also logs every request and reply in hex.
 | Ports | Ethernet Link (0xF6), every port | Link, speed, duplex, MAC; in/out errors and discards; FCS, alignment and collision counters; traffic counts |
 | Modules | Identity of each rack slot, through the adapter's backplane | Catalog, firmware, serial, status; a slot that doesn't answer shows the CIP error |
 
-Counters count from the device's power-up (or from the last counter reset on its web page).
+Counters count from the device's power-up (or from the last counter reset).
 
 What to look for:
 

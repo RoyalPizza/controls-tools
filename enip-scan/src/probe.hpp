@@ -137,6 +137,7 @@ struct DeviceReport
     std::vector<ModuleSlot> modules;
     ReadValue web_io_connections; // only from Read Web Pages (web_scan), never from probe_device
     ReadValue web_io_limit;
+    std::string connection_reset; // the same for the connection counters
     std::string counter_reset; // this refresh's port counter reset: "", "Cleared 2 ports", why not
 };
 
@@ -170,6 +171,15 @@ bool probe_clear_port_counters(const std::string& ip, const ProbeSettings& setti
 // encoders, by vendor and product code, or other adapter series by a Rockwell catalog name
 // starting 1734-AENT. Only statistics are cleared; nothing about how a device runs changes.
 bool probe_can_reset_counters(const Identity& identity);
+
+// Sets one device's connection counters (Connection Manager attributes 1 to 8, statistics only) to
+// zero, as RSLinx's Reset Counters does. Logs each count from just before. Returns true if every
+// counter the device has was cleared; result says what happened either way.
+bool probe_clear_connection_counters(const std::string& ip, const ProbeSettings& settings,
+                                     std::string& result);
+
+// True for Rockwell devices that gave their connection counters.
+bool probe_can_reset_connections(const DeviceReport& report);
 
 // True for 1734-AENT and 1734-AENTR adapters, whose web pages Read Web Pages can read.
 bool probe_is_point_adapter(const Identity& identity);

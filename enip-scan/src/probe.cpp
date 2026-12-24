@@ -229,6 +229,102 @@ bool probe_clear_port_counters(const std::string& ip, const ProbeSettings& setti
     return all;
 }
 
+bool probe_clear_connection_counters(const std::string& ip, const ProbeSettings& settings,
+                                     std::string& result)
+{
+    EnipSession session;
+    if (!probe_open_session(session, ip, settings))
+    {
+        result = "Not reset: " + session.error;
+        log_warning("%s: connection counter reset: %s", ip.c_str(), session.error.c_str());
+        return false;
+    }
+
+    int cleared = 0;
+    std::string refused;
+    for (int i = 0; i < CONNECTION_COUNTER_COUNT; i++)
+    {
+        std::vector<uint8_t> message;
+        CipReply reply;
+        uint16_t attribute = (uint16_t)(i + 1);
+        cip_build_get_attribute(CIP_CLASS_CONNECTION_MANAGER, 1, attribute, message);
+        bool answered = enip_request(session, message, reply);
+        if (answered && reply.general_status != CIP_STATUS_SUCCESS)
+        {
+            continue; // the device doesn't have this counter
+        }
+        CipReader bytes = cip_reader(reply.data);
+        uint32_t before = cip_read_u16(bytes);
+
+        std::string reason;
+        if (answered)
+        {
+            cip_build_zero_counter(CIP_CLASS_CONNECTION_MANAGER, 1, attribute, message);
+            answered = enip_request(session, message, reply);
+        }
+        if (answered && reply.general_status != CIP_STATUS_SUCCESS)
+        {
+            reason = cip_status_text(reply);
+            log_info("%s: %s: writing zero refused: %s; trying Get_And_Clear", ip.c_str(),
+                     probe_connection_counter_name(i), reason.c_str());
+            cip_build_get_and_clear(CIP_CLASS_CONNECTION_MANAGER, 1, attribute, message);
+            answered = enip_request(session, message, reply);
+        }
+        if (!answered)
+        {
+            enip_close(session);
+            result = "Not reset: " + session.error;
+            log_warning("%s: connection counter reset stopped at %s: %s", ip.c_str(),
+                        probe_connection_counter_name(i), session.error.c_str());
+            return false;
+        }
+        if (reply.general_status != CIP_STATUS_SUCCESS)
+        {
+            log_warning("%s: %s reset refused: %s", ip.c_str(), probe_connection_counter_name(i),
+                        cip_status_text(reply).c_str());
+            refused = refused.empty() ? reason : refused;
+            continue;
+        }
+        cleared++;
+        log_info("%s: %s was %u before the reset", ip.c_str(), probe_connection_counter_name(i),
+                 before);
+    }
+    enip_close(session);
+
+    if (!refused.empty())
+    {
+        result = "Refused: " + refused;
+        if (cleared > 0)
+        {
+            result += " (" + std::to_string(cleared) + " counters were cleared)";
+        }
+        return false;
+    }
+    if (cleared == 0)
+    {
+        result = "Not reset: the device has no connection counters";
+        return false;
+    }
+    result = "Cleared " + std::to_string(cleared) + " counters";
+    return true;
+}
+
+bool probe_can_reset_connections(const DeviceReport& report)
+{
+    if (!report.identity.valid || report.identity.vendor != VENDOR_ROCKWELL)
+    {
+        return false;
+    }
+    for (const ReadValue& counter : report.connections)
+    {
+        if (counter.valid)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool probe_can_reset_counters(const Identity& identity)
 {
     if (!identity.valid)
@@ -735,7 +831,7 @@ static bool clear_counters(EnipSession& session, uint32_t instance, uint16_t att
                            int count, std::string& result)
 {
     std::vector<uint8_t> message;
-    cip_build_get_and_clear(instance, attribute, message);
+    cip_build_get_and_clear(CIP_CLASS_ETHERNET_LINK, instance, attribute, message);
     CipReply reply;
     const char* what = attribute == LINK_INTERFACE_COUNTERS ? "interface" : "media";
     if (!enip_request(session, message, reply))

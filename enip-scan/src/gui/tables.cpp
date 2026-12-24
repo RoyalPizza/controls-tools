@@ -45,6 +45,8 @@ static TableSort sorts[3] = {
 // A row's right-click menu asked for a counter reset (taken by gui_main after the frame).
 static bool reset_requested = false;
 static std::string reset_ip;
+static bool connection_reset_requested = false;
+static std::string connection_reset_ip;
 static bool details_requested = false;
 static std::string details_ip;
 static bool busy = false;
@@ -327,6 +329,17 @@ bool tables_take_details_request(std::string& ip)
     }
     details_requested = false;
     ip = details_ip;
+    return true;
+}
+
+bool tables_take_connection_reset_request(std::string& ip)
+{
+    if (!connection_reset_requested)
+    {
+        return false;
+    }
+    connection_reset_requested = false;
+    ip = connection_reset_ip;
     return true;
 }
 
@@ -635,6 +648,22 @@ static void draw_row_menu(const DeviceReport& report)
         ImGui::SetTooltip("Sets this device's Ethernet port counters (statistics only) to zero,\n"
                           "then reads every device again. No setting or configuration changes.\n"
                           "The counts from just before go to enip-scan.log.");
+    }
+
+    bool connections = probe_can_reset_connections(report);
+    if (ImGui::MenuItem("Reset Connection Counters...", nullptr, false, connections && !busy))
+    {
+        connection_reset_requested = true;
+        connection_reset_ip = report.ip;
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    {
+        ImGui::SetTooltip("%s", !connections ? "Only for Rockwell devices that gave their connection "
+                                               "counters."
+                                : busy       ? "Wait for the refresh to finish."
+                                             : "Sets this device's open, close, reject and timeout "
+                                               "counts to zero,\nas RSLinx's Reset Counters does. "
+                                               "Asks first.");
     }
 }
 

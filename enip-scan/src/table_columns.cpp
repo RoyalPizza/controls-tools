@@ -268,9 +268,9 @@ constexpr const char* PORT_CLIMB_TEST =
     "old. Right-click the row, Reset Port Counters, then Refresh after 10 to 30 minutes: still "
     "climbing means it is happening now; staying at 0 means the old count was a one-off.";
 constexpr const char* CONNECTION_CLIMB_TEST =
-    "Connection counters add up since the device started and can't be reset from here, so a "
-    "big number can be old. Refresh, wait a few minutes, Refresh again: if it grew, it is "
-    "happening now.";
+    "Connection counters add up since the device started (or was last reset), so a big number "
+    "can be old. Refresh, wait a few minutes, Refresh again: if it grew, it is happening now. "
+    "On Rockwell devices, right-click the row, Reset Connection Counters starts them at 0.";
 
 constexpr Troubleshooting NO_TROUBLE = {};
 
@@ -352,7 +352,7 @@ constexpr Troubleshooting CONNECTION_COUNTER_TROUBLE[CONNECTION_COUNTER_COUNT] =
       "size is wrong.",
       "Modules tab: look for no answer or faulted in this rack. In Studio 5000 the faulted "
       "module shows a yellow triangle and a fault code. Fix it and this counter stops "
-      "climbing (it only clears when the adapter restarts)." },
+      "climbing (it clears on a restart or a connection counter reset)." },
     { "A small number, growing only with downloads, Program mode or inhibiting modules.",
       "Climbing on its own: connections are being closed and reopened, often together with "
       "timeouts.",

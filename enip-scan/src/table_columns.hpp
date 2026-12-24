@@ -142,7 +142,7 @@ const Troubleshooting* table_port_column_troubleshooting(int column);
 const Troubleshooting* table_module_column_troubleshooting(int column);
 
 // The "is it still happening?" test for counter columns: reset and refresh for port counters,
-// two refreshes apart for connection counters (which can't be reset).
+// two refreshes apart for connection counters.
 const char* table_climb_test(bool port_counter);
 
 // Sort rows by column, smallest first or (descending) largest first. Text ignores case, IPs

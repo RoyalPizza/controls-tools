@@ -17,6 +17,7 @@ struct DeviceEntry
     std::string name;
     std::string ip;
     int slots = 0; // 0: find the end of the rack by itself
+    bool reset_connections = false; // the same for its connection counters
     bool reset_counters = false; // zero its port counters just before reading it (never saved)
 };
 

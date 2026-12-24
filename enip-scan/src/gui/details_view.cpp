@@ -157,6 +157,10 @@ static void draw_summary(const DeviceReport& report)
         std::string text = probe_link_text(port) + ", " + std::to_string(errors) + " errors";
         label_value(label, text, errors > 0 ? colors.fault : colors.text);
     }
+    if (!report.connection_reset.empty())
+    {
+        label_value("Connection counter reset", report.connection_reset, colors.hint);
+    }
     if (!report.counter_reset.empty())
     {
         label_value("Port counter reset", report.counter_reset, colors.hint);

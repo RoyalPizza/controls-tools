@@ -40,6 +40,10 @@ void tables_set_sort(TableKind kind, int column, bool descending);
 // true once per pick, with the device's IP.
 bool tables_take_reset_request(std::string& ip);
 
+// The same for the row menu's Reset Connection Counters... (Rockwell devices only). The caller
+// asks before doing it.
+bool tables_take_connection_reset_request(std::string& ip);
+
 // Right-click Details... or a double-click on a row asks for that device's Details window.
 // Returns true once per ask, with the device's IP.
 bool tables_take_details_request(std::string& ip);

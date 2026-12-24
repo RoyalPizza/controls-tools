@@ -5,7 +5,7 @@
 - **Set Baseline** (raised 2026-12-20, owner: "mark it as a future thing to consider and ask me
   later"). A button that remembers every counter as it is now; from then on each counter also
   shows how much it grew since (+42). Works for every counter on every device, including the
-  Connection Manager counters (Open Other Rejects and so on) that can't be reset remotely, and
+  Connection Manager counters (Open Other Rejects and so on), and
   changes nothing on the devices.
 
 ## Waiting on the owner

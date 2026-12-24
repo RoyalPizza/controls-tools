@@ -45,6 +45,9 @@ OBJECT_DOES_NOT_EXIST = 0x16
 GET_ATTRIBUTES_ALL = 0x01
 GET_ATTRIBUTE_SINGLE = 0x0E
 GET_AND_CLEAR = 0x4C
+SET_ATTRIBUTE_SINGLE = 0x10
+ATTRIBUTE_NOT_SETTABLE = 0x0E
+INVALID_ATTRIBUTE_VALUE = 0x09
 UNCONNECTED_SEND = 0x52
 
 SUPERVISOR_IP = 0  # a switch as supervisor may report no IP
@@ -299,6 +302,21 @@ def answer(device, request):
 
     if service == GET_AND_CLEAR and device.get("refuse_clear"):
         return reply(service, SERVICE_NOT_SUPPORTED)
+    # Connection counters: 127.0.0.4 only takes Get_And_Clear, 127.0.0.8 neither, the rest a zero.
+    if path["class"] == 0x06 and path["attribute"] in range(1, 9) and device["connections"]:
+        at = path["attribute"] - 1
+        value = struct.pack("<H", device["connections"][at])
+        if service == SET_ATTRIBUTE_SINGLE:
+            if device["ip"] == "127.0.0.4" or device.get("refuse_clear"):
+                return reply(service, ATTRIBUTE_NOT_SETTABLE)
+            if body != bytes(2):
+                return reply(service, INVALID_ATTRIBUTE_VALUE)
+            device["connections"][at] = 0
+            return reply(service, SUCCESS)
+        if service == GET_AND_CLEAR and device["ip"] == "127.0.0.4":
+            device["connections"][at] = 0
+            return reply(service, SUCCESS, value)
+
     if service == GET_AND_CLEAR and path["class"] == 0xF6 and path["attribute"] in (4, 5):
         value = attribute_value(device, 0xF6, path["instance"], path["attribute"])
         if isinstance(value, int):

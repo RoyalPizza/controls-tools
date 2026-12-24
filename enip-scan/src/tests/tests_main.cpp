@@ -4,6 +4,8 @@
 //   enip-scan-tests.exe                         run the checks; exit code 1 on any failure
 //   enip-scan-tests.exe --read <ip> [--slots N] [--trace]
 //                                               read one device and print everything
+//   enip-scan-tests.exe --reset-connections <ip>
+//                                               zero one device's connection counters
 //   enip-scan-tests.exe --live <devices.ini> <out folder>
 //                                               a whole refresh without the window, CSV saved
 //   enip-scan-tests.exe --find <range>          ListIdentity over a range, print who answers
@@ -93,6 +95,12 @@ int main(int count, char** arguments)
     else if (count == 3 && strcmp(arguments[1], "--find") == 0)
     {
         result = run_find(arguments[2]);
+    }
+    else if (count == 3 && strcmp(arguments[1], "--reset-connections") == 0)
+    {
+        std::string text;
+        result = probe_clear_connection_counters(arguments[2], ProbeSettings(), text) ? 0 : 1;
+        log_output("%s: %s", arguments[2], text.c_str());
     }
     else if (count == 4 && strcmp(arguments[1], "--web") == 0)
     {
@@ -203,9 +211,13 @@ static void test_paths()
     check_bytes(message, { 0x0E, 0x04, 0x20, 0x6B, 0x25, 0x00, 0x34, 0x12, 0x30, 0x01 },
                 "16-bit instance with pad byte");
 
-    cip_build_get_and_clear(2, 5, message);
+    cip_build_get_and_clear(CIP_CLASS_ETHERNET_LINK, 2, 5, message);
     check_bytes(message, { 0x4C, 0x03, 0x20, 0xF6, 0x24, 0x02, 0x30, 0x05 },
                 "Get_And_Clear Ethernet Link 2 media counters");
+
+    cip_build_zero_counter(CIP_CLASS_CONNECTION_MANAGER, 1, 8, message);
+    check_bytes(message, { 0x10, 0x03, 0x20, 0x06, 0x24, 0x01, 0x30, 0x08, 0x00, 0x00 },
+                "Set_Attribute_Single zero to the connection timeouts");
 
     cip_build_get_attribute(CIP_CLASS_ETHERNET_LINK, 0, 2, message);
     check_bytes(message, { 0x0E, 0x03, 0x20, 0xF6, 0x24, 0x00, 0x30, 0x02 },

@@ -173,6 +173,9 @@ struct Gui
     std::vector<DeviceReport> results;
     std::vector<const DeviceReport*> shown; // into results, in device-list order
     bool open_reset_all = false;
+    bool open_reset_connections = false;
+    std::string reset_connections_ip; // the device the window asks about
+    bool reset_connections = false;   // confirmed: the next refresh resets it
     DetailsView details;
     WebView web;
     std::string saved_folder;
@@ -218,6 +221,7 @@ static void load_devices();
 static void start_refresh(const std::vector<std::string>& reset_ips);
 static void adapter_ips(std::vector<std::string>& out);
 static void draw_reset_all_window();
+static void draw_reset_connections_window();
 static void on_scan_progress();
 static void collect_shown();
 static void soak_step();
@@ -781,7 +785,9 @@ static void start_refresh(const std::vector<std::string>& reset_ips)
         {
             device.reset_counters = device.reset_counters || device.ip == ip;
         }
+        device.reset_connections = gui.reset_connections && device.ip == gui.reset_connections_ip;
     }
+    gui.reset_connections = false;
     if (gui.list.devices.empty())
     {
         gui.status = "No devices in devices.ini. Use Find devices, or add [device] sections.";
@@ -856,7 +862,16 @@ static void on_scan_progress()
             gui.status += " Not reset: " + not_reset + ".";
         }
     }
-    gui.status_is_error = !saved || !not_reset.empty();
+    bool connections_failed = false;
+    for (const DeviceReport& report : gui.results)
+    {
+        if (!report.connection_reset.empty())
+        {
+            gui.status += " Connection counters of " + report.ip + ": " + report.connection_reset + ".";
+            connections_failed = report.connection_reset.rfind("Cleared", 0) != 0;
+        }
+    }
+    gui.status_is_error = !saved || !not_reset.empty() || connections_failed;
     if (saved)
     {
         gui.saved_folder = folder;
@@ -1039,6 +1054,7 @@ static void run_frame()
     draw_status_bar();
     draw_find_window();
     draw_reset_all_window();
+    draw_reset_connections_window();
     draw_about();
     ImGui::End();
     details_view_draw(gui.details, gui.dpi_scale, gui.hwnd, DETAILS_MESSAGE);
@@ -1055,6 +1071,11 @@ static void run_frame()
                                   DETAILS_MESSAGE);
             }
         }
+    }
+
+    if (tables_take_connection_reset_request(gui.reset_connections_ip))
+    {
+        gui.open_reset_connections = true;
     }
 
     std::string reset_ip;
@@ -1261,7 +1282,7 @@ static void draw_about()
     ImGui::TextUnformatted("Reads every EtherNet/IP device in devices.ini once and saves CSV.");
     ImGui::EndGroup();
     ImGui::Spacing();
-    ImGui::TextUnformatted("Only reads, except the port counter reset you ask for (statistics only).");
+    ImGui::TextUnformatted("Only reads, except the counter resets you ask for (statistics only).");
     ImGui::TextUnformatted("github.com/RoyalPizza/controls-tools");
     ImGui::Spacing();
     if (ImGui::Button("Close"))
@@ -1585,6 +1606,53 @@ static void draw_reset_all_window()
         start_refresh(adapters);
         ImGui::CloseCurrentPopup();
     }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel"))
+    {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+// Asks before zeroing one device's connection counters: it may be the PLC.
+static void draw_reset_connections_window()
+{
+    if (gui.open_reset_connections)
+    {
+        ImGui::OpenPopup("Reset Connection Counters");
+        gui.open_reset_connections = false;
+    }
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing,
+                            ImVec2(0.5f, 0.5f));
+    if (!ImGui::BeginPopupModal("Reset Connection Counters", nullptr,
+                                ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
+    {
+        return;
+    }
+    std::string device = gui.reset_connections_ip;
+    for (const DeviceReport& report : gui.results)
+    {
+        if (report.ip == gui.reset_connections_ip)
+        {
+            device += "  " + report.name + "  " + report.identity.product_name;
+        }
+    }
+    ImGui::TextUnformatted(device.c_str());
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Writes zero to this device's connection counters (opens, closes, rejects,");
+    ImGui::TextUnformatted("timeouts), then reads every device again. These are statistics: no program,");
+    ImGui::TextUnformatted("setting or connection is touched. The counts from just before are written");
+    ImGui::TextUnformatted("to enip-scan.log.");
+    ImGui::Spacing();
+    ImGui::BeginDisabled(gui.scan.running);
+    if (ImGui::Button("Reset Connection Counters"))
+    {
+        log_info("connection counter reset asked for %s", gui.reset_connections_ip.c_str());
+        gui.reset_connections = true;
+        start_refresh({});
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Cancel"))
     {

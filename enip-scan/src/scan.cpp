@@ -317,7 +317,13 @@ static DWORD WINAPI scan_thread(LPVOID parameter)
         {
             probe_clear_port_counters(device.ip, settings, reset);
         }
+        std::string connection_reset;
+        if (device.reset_connections)
+        {
+            probe_clear_connection_counters(device.ip, settings, connection_reset);
+        }
         probe_device(device.name, device.ip, settings, scan->reports[index]);
+        scan->reports[index].connection_reset = connection_reset;
         scan->reports[index].counter_reset = reset;
         InterlockedExchange(&scan->finished[index], 1);
         InterlockedIncrement(&scan->done);
