@@ -7,6 +7,9 @@
 //   enip-scan-tests.exe --live <devices.ini> <out folder>
 //                                               a whole refresh without the window, CSV saved
 //   enip-scan-tests.exe --find <range>          ListIdentity over a range, print who answers
+//   enip-scan-tests.exe --web <ip> <out folder> read an adapter's diagnostics web pages, save
+//                                               them and print the connections in use; asks
+//                                               for the login if the adapter wants one
 //   enip-scan-tests.exe --fuzz <count> [seed]   feed random and corrupted bytes and text to
 //                                               every parser (stress testing); a crash or a
 //                                               hang is a failure
@@ -19,6 +22,9 @@
 #include "report.hpp"
 #include "scan.hpp"
 #include "table_columns.hpp"
+#include "utf8.hpp"
+#include "web_page.hpp"
+#include "web_scan.hpp"
 
 #include <winsock2.h>
 #include <windows.h>
@@ -31,6 +37,7 @@
 
 constexpr int LIVE_POLL_MS = 50;
 constexpr int FIND_WAIT_MS = 2500;
+constexpr DWORD CONSOLE_LINE_SIZE = 256;
 
 static int failures = 0;
 
@@ -51,12 +58,17 @@ static void test_port_sort();
 static void test_module_sort();
 static void test_column_text();
 static void test_details_text();
+static void test_web_links();
+static void test_web_connections();
 static void check_order(const char* table, int column, bool descending, const std::string& order,
                         const char* expected);
 static void fill_sort_device(DeviceReport& report, int rank);
 static int run_read(int count, char** arguments);
 static int run_live(const char* devices_path, const char* out_folder);
 static int run_find(const char* range);
+static int run_web(const char* host, const char* out_folder);
+static bool ask_line(const char* question, bool hidden, std::string& answer);
+static std::string value_text(const ReadValue& value);
 static int run_fuzz(int iterations, uint32_t seed);
 static void print_report(const DeviceReport& report);
 
@@ -82,6 +94,10 @@ int main(int count, char** arguments)
     {
         result = run_find(arguments[2]);
     }
+    else if (count == 4 && strcmp(arguments[1], "--web") == 0)
+    {
+        result = run_web(arguments[2], arguments[3]);
+    }
     else if ((count == 3 || count == 4) && strcmp(arguments[1], "--fuzz") == 0)
     {
         result = run_fuzz(atoi(arguments[2]), count == 4 ? (uint32_t)atoi(arguments[3]) : 1u);
@@ -102,13 +118,16 @@ int main(int count, char** arguments)
         test_module_sort();
         test_column_text();
         test_details_text();
+        test_web_links();
+        test_web_connections();
         log_output(failures == 0 ? "all checks passed" : "%d checks failed", failures);
         result = failures == 0 ? 0 : 1;
     }
     else
     {
         log_error("usage: enip-scan-tests [--read <ip> [--slots N] [--trace]] "
-                  "[--live <devices.ini> <out folder>] [--find <range>] [--fuzz <count> [seed]]");
+                  "[--live <devices.ini> <out folder>] [--find <range>] [--web <ip> <out folder>] "
+                  "[--fuzz <count> [seed]]");
         result = 2;
     }
 
@@ -507,6 +526,7 @@ static void test_column_text()
 {
     const int device_problem_columns[] = { COLUMN_RESULT, COLUMN_STATUS, COLUMN_RING,
                                            COLUMN_RING_STATUS, COLUMN_SUPERVISOR,
+                                           COLUMN_WEB_CONNECTIONS,
                                            COLUMN_PORT_ERRORS, COLUMN_BAD_MODULES,
                                            COLUMN_FIRST_ERROR };
     for (int column : device_problem_columns)
@@ -673,6 +693,7 @@ static void fill_sort_device(DeviceReport& report, int rank)
     {
         counter = { true, counters[rank] };
     }
+    report.web_io_connections = { true, counters[rank] };
 
     EthernetPort port;
     port.has_media_counters = true;
@@ -796,6 +817,155 @@ static int run_find(const char* range)
     }
     log_output("%d of %d answered", (int)found.size(), (int)addresses.size());
     return 0;
+}
+
+static int run_web(const char* host, const char* out_folder)
+{
+    std::string folder = out_folder;
+    if (!folder.empty() && folder.back() != '\\')
+    {
+        folder += '\\';
+    }
+    WebResult result;
+    result.ip = host;
+    std::string known_path;
+    volatile LONG stop = 0;
+    web_scan_read(result, "", "", folder, known_path, &stop);
+    if (result.outcome == WebOutcome::LOGIN_NEEDED)
+    {
+        std::string user;
+        std::string password;
+        log_output("the adapter asks for a login");
+        if (!ask_line("user name: ", false, user) ||
+            !ask_line("password (not shown): ", true, password) || user.empty())
+        {
+            log_error("no login given");
+            return 1;
+        }
+        web_scan_read(result, user, password, folder, known_path, &stop);
+        SecureZeroMemory(password.data(), password.size());
+    }
+
+    const WebConnections& found = result.connections;
+    log_output("%s: %s %s", host, web_outcome_text(result.outcome), result.error.c_str());
+    log_output("I/O connections: %s in use, limit %s, max observed %s",
+               value_text(found.io_current).c_str(), value_text(found.io_limit).c_str(),
+               value_text(found.io_max).c_str());
+    log_output("message connections: %s in use, limit %s, max observed %s",
+               value_text(found.message_current).c_str(), value_text(found.message_limit).c_str(),
+               value_text(found.message_max).c_str());
+    log_output("pages saved to %s", folder.c_str());
+    return result.outcome == WebOutcome::OK ? 0 : 1;
+}
+
+// Asks on the console and reads one line; hidden turns the echo off. Reads a pipe too.
+static bool ask_line(const char* question, bool hidden, std::string& answer)
+{
+    log_output("%s", question);
+    fflush(stdout);
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD mode = 0;
+    answer.clear();
+    if (!GetConsoleMode(input, &mode))
+    {
+        char letter = 0;
+        DWORD received = 0;
+        while (ReadFile(input, &letter, 1, &received, nullptr) && received == 1 && letter != '\n')
+        {
+            answer += letter;
+        }
+    }
+    else
+    {
+        if (hidden && !SetConsoleMode(input, mode & ~(DWORD)ENABLE_ECHO_INPUT))
+        {
+            log_error("can't hide the password; not asking for it");
+            return false;
+        }
+        std::vector<wchar_t> line(CONSOLE_LINE_SIZE + 1);
+        DWORD received = 0;
+        bool ok = ReadConsoleW(input, line.data(), CONSOLE_LINE_SIZE, &received, nullptr);
+        SetConsoleMode(input, mode);
+        line[received] = 0;
+        ok = ok && utf8_from_wide(line.data(), answer);
+        SecureZeroMemory(line.data(), line.size() * sizeof(wchar_t));
+        if (!ok)
+        {
+            return false;
+        }
+    }
+    while (!answer.empty() && (answer.back() == '\r' || answer.back() == '\n'))
+    {
+        answer.pop_back();
+    }
+    return true;
+}
+
+static std::string value_text(const ReadValue& value)
+{
+    return value.valid ? std::to_string(value.value) : "?";
+}
+
+static void test_web_links()
+{
+    std::string path;
+    check(web_resolve("diag.htm", "10.1.1.20", "/a/home.htm", path) && path == "/a/diag.htm",
+          "relative link");
+    check(web_resolve("../x.asp?n=I/O Conn#top", "10.1.1.20", "/a/home.htm", path) &&
+              path == "/x.asp?n=I/O%20Conn",
+          "parent folder, query, space and fragment");
+    check(web_resolve("http://10.1.1.20/y.htm", "10.1.1.20", "/", path) && path == "/y.htm",
+          "full address of the same host");
+    check(!web_resolve("http://10.1.1.200/y.htm", "10.1.1.20", "/", path), "another host");
+    check(!web_resolve("http://www.ab.com/", "10.1.1.20", "/", path), "vendor site");
+    check(!web_resolve("//10.1.1.9/y.htm", "10.1.1.20", "/", path), "host without scheme");
+    check(!web_resolve("javascript:go()", "10.1.1.20", "/", path), "script link");
+    check(!web_resolve("logo.gif", "10.1.1.20", "/", path), "image");
+
+    std::vector<WebLink> links;
+    web_find_links("<frame src=menu.htm><a HREF='p1.htm'><b>Diagnostic</b> Overview</a>"
+                   "<a href=\"p2.htm\">Configuration</a><script>add(\"p3.asp\",'x')</script>",
+                   "10.1.1.20", "/", links);
+    check(links.size() == 4, "links found");
+    if (links.size() == 4)
+    {
+        check(links[0].path == "/menu.htm" && web_link_is_safe(links[0]), "frame link");
+        check(links[1].text == "Diagnostic Overview" && web_link_is_safe(links[1]), "link text");
+        check(!web_link_is_safe(links[2]), "Configuration by its text is not opened");
+        check(links[3].path == "/p3.asp", "page named in a script");
+    }
+    check(!web_link_is_safe({ .path = "/ResetModule", .text = "" }), "reset is not opened");
+    check(!web_link_is_safe({ .path = "/%72eset", .text = "" }), "escaped word is not opened");
+}
+
+static void test_web_connections()
+{
+    WebConnections found;
+    check(web_parse_connections("<script>var a='Current CIP I/O Connections 99';</script>"
+                                "<tr><td>Current CIP I/O Connections</td><td>&nbsp;12</td></tr>"
+                                "<tr><td>CIP I/O Connection Limit:</td><td>20</td></tr>"
+                                "<tr><td>Max I/O\n Connections Observed: 14</td></tr>"
+                                "<tr><td>Current CIP MSG Connections</td><td></td></tr>",
+                                found),
+          "connections found");
+    check(found.io_current.valid && found.io_current.value == 12, "current from the next cell");
+    check(found.io_limit.valid && found.io_limit.value == 20, "limit after a colon");
+    check(found.io_max.valid && found.io_max.value == 14, "max in the same cell");
+    check(!found.message_current.valid, "an empty cell is not a value");
+    check(!web_parse_connections("<p>Home</p>", found), "page without connections");
+
+    WebResult result;
+    result.name = "RACK, A";
+    result.ip = "10.1.1.20";
+    result.outcome = WebOutcome::OK;
+    result.connections.io_current = { true, 12 };
+    check(web_scan_csv({ result }).find("\"RACK, A\",10.1.1.20,OK,12,,,,,\r\n") !=
+              std::string::npos,
+          "web CSV row");
+
+    check(web_password_fields("<input type=password><INPUT TYPE='password'>") == 2,
+          "password change page");
+    check(web_password_fields("<input type=text name=password>") == 0, "no password field");
 }
 
 static void print_report(const DeviceReport& report)
@@ -1032,6 +1202,11 @@ static int run_fuzz(int iterations, uint32_t seed)
         }
 
         fuzz_text(text);
+        std::vector<WebLink> links;
+        web_find_links(text, "10.1.1.20", "/a/b", links);
+        WebConnections web_found;
+        web_parse_connections(text, web_found);
+        web_password_fields(text);
         IniFile ini;
         std::vector<int> bad_lines;
         ini_parse(text, ini, bad_lines);

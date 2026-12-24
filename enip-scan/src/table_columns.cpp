@@ -67,6 +67,10 @@ constexpr ColumnText DEVICE_TEXT[] = {
       "manages the ring. Every device in one ring shows the same supervisor. A switch may report "
       "IP 0.0.0.0. Different supervisors mean different rings; all zeros means no supervisor is "
       "heard." },
+    { "I/O Connections (Open / Limit)",
+      "I/O connections the adapter has open, out of how many it can hold, from its web page. "
+      "Filled only by Read Web Pages, not by Refresh: the numbers are from the last time that "
+      "ran. Red when every one is in use. A dash: not read, or not an adapter this works on." },
 };
 
 // Connection Manager counters, in probe.hpp's order.
@@ -315,6 +319,11 @@ constexpr Troubleshooting DEVICE_TROUBLE[COLUMN_COUNTERS] = {
       "Sort by this column to see which devices hear which supervisor. On the switch acting as "
       "supervisor, its DLR status page lists the ring, its state and the last nodes on each "
       "side of a fault." },
+    { "Some free: open below the limit.",
+      "Full (open equals the limit): the next connection asking is refused. Usually many direct "
+      "connections to modules, safety modules, or several controllers.",
+      "Look at Open Resource Rejects on the same row: if it climbs, connections are being turned "
+      "away." },
 };
 
 // Connection Manager counters, in probe.hpp's order.
@@ -613,7 +622,8 @@ const char* table_device_column_name(int column)
 // Short header labels (the full name shows on hover). Indexed by column.
 constexpr const char* DEVICE_SHORT_NAMES[DEVICE_COLUMN_COUNT] = {
     "Name",          "IP",           "Result",       "Product",     "Rev",
-    "Status",        "Ring",         "Ring Status",  "Supervisor",  "Opens",
+    "Status",        "Ring",         "Ring Status",  "Supervisor",  "I/O Conns",
+    "Opens",
     "Open Fmt Rej",  "Open Res Rej", "Open Oth Rej", "Closes",      "Close Fmt Rej",
     "Close Oth Rej", "Timeouts",     "Port Err",     "Bad Mod",     "Serial",
     "First Error",
@@ -846,6 +856,9 @@ static SortKey device_key(const DeviceReport& report, int column)
             return number_key(dlr.network_status.valid, (double)dlr.network_status.value);
         case COLUMN_SUPERVISOR:
             return number_key(dlr.has_supervisor, (double)dlr.supervisor_ip);
+        case COLUMN_WEB_CONNECTIONS:
+            return number_key(report.web_io_connections.valid,
+                              (double)report.web_io_connections.value);
         case COLUMN_PORT_ERRORS:
             return number_key(!report.ports.empty(), (double)table_device_port_errors(report));
         case COLUMN_BAD_MODULES:

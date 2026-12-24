@@ -51,7 +51,7 @@ static bool busy = false;
 static bool log_tooltips = false;
 static int shown_tooltip = -1; // the column whose tooltip showed last frame, for the log
 
-static void setup_columns(TableKind kind, int count);
+static void setup_columns(TableKind kind, int count, int hidden);
 static const char* column_name(TableKind kind, int column);
 static const char* column_short_name(TableKind kind, int column);
 static const char* column_help(TableKind kind, int column);
@@ -79,7 +79,12 @@ void tables_draw_devices(const std::vector<const DeviceReport*>& reports,
     {
         return;
     }
-    setup_columns(TableKind::DEVICES, DEVICE_COLUMN_COUNT);
+    int hidden = COLUMN_WEB_CONNECTIONS;
+    for (const DeviceReport* report : reports)
+    {
+        hidden = report->web_io_connections.valid ? -1 : hidden;
+    }
+    setup_columns(TableKind::DEVICES, DEVICE_COLUMN_COUNT, hidden);
     header_row(TableKind::DEVICES, DEVICE_COLUMN_COUNT);
     read_sort(TableKind::DEVICES);
 
@@ -137,6 +142,16 @@ void tables_draw_devices(const std::vector<const DeviceReport*>& reports,
                 enip_ip_text(dlr.supervisor_ip) + "  " + probe_mac_text(dlr.supervisor_mac);
             centered_text(supervisor.c_str());
         }
+        ImGui::TableNextColumn();
+        const ReadValue& open = report->web_io_connections;
+        const ReadValue& limit = report->web_io_limit;
+        std::string connections = open.valid ? std::to_string(open.value) : "-";
+        if (open.valid && limit.valid)
+        {
+            connections += " / " + std::to_string(limit.value);
+        }
+        bool full = open.valid && limit.valid && open.value >= limit.value;
+        text_cell(connections.c_str(), full ? colors.fault : colors.text);
 
         for (int i = 0; i < CONNECTION_COUNTER_COUNT; i++)
         {
@@ -167,7 +182,7 @@ void tables_draw_ports(const std::vector<const DeviceReport*>& reports, const Ta
     {
         return;
     }
-    setup_columns(TableKind::PORTS, PORT_COLUMN_COUNT);
+    setup_columns(TableKind::PORTS, PORT_COLUMN_COUNT, -1);
     header_row(TableKind::PORTS, PORT_COLUMN_COUNT);
     read_sort(TableKind::PORTS);
 
@@ -234,7 +249,7 @@ void tables_draw_modules(const std::vector<const DeviceReport*>& reports,
     {
         return;
     }
-    setup_columns(TableKind::MODULES, MODULE_COLUMN_COUNT);
+    setup_columns(TableKind::MODULES, MODULE_COLUMN_COUNT, -1);
     header_row(TableKind::MODULES, MODULE_COLUMN_COUNT);
     read_sort(TableKind::MODULES);
 
@@ -349,7 +364,7 @@ bool tables_text_matches(const DeviceReport& report, const TableFilter& filter)
 
 // Short names (the full name is in the header tooltip), and the remembered sort restored on
 // a freshly created table.
-static void setup_columns(TableKind kind, int count)
+static void setup_columns(TableKind kind, int count, int hidden)
 {
     setup_frozen();
     const TableSort& sort = sorts[(int)kind];
@@ -363,6 +378,10 @@ static void setup_columns(TableKind kind, int count)
             {
                 flags |= ImGuiTableColumnFlags_PreferSortDescending;
             }
+        }
+        if (column == hidden)
+        {
+            flags |= ImGuiTableColumnFlags_Disabled;
         }
         ImGui::TableSetupColumn(column_short_name(kind, column), flags);
     }

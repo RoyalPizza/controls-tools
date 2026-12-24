@@ -135,6 +135,8 @@ struct DeviceReport
     std::array<ReadValue, CONNECTION_COUNTER_COUNT> connections = {};
     ReadValue cpu; // Connection Manager attribute 11 (vendor's CPU utilization), raw
     std::vector<ModuleSlot> modules;
+    ReadValue web_io_connections; // only from Read Web Pages (web_scan), never from probe_device
+    ReadValue web_io_limit;
     std::string counter_reset; // this refresh's port counter reset: "", "Cleared 2 ports", why not
 };
 
@@ -168,6 +170,9 @@ bool probe_clear_port_counters(const std::string& ip, const ProbeSettings& setti
 // encoders, by vendor and product code, or other adapter series by a Rockwell catalog name
 // starting 1734-AENT. Only statistics are cleared; nothing about how a device runs changes.
 bool probe_can_reset_counters(const Identity& identity);
+
+// True for 1734-AENT and 1734-AENTR adapters, whose web pages Read Web Pages can read.
+bool probe_is_point_adapter(const Identity& identity);
 
 // Column names for the counters, for tables and CSV.
 const char* probe_interface_counter_name(InterfaceCounter counter);

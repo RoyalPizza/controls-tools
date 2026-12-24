@@ -13,11 +13,11 @@
 - **CPU units.** devices.csv has "CPU (Raw Value)" (Connection Manager attribute 11). Compare
   one adapter's value with its web page (30.5% there; 305 here would mean tenths of a percent),
   then add a CPU % column to Devices and Details.
-- **Adapter web page: not doing it** (owner, 2026-12-21). It is the only source of connections
-  in use (current / limit / max observed, I/O and messaging), CPU %, uptime and unicast or
-  multicast per connection, but the AENTR's diagnostics sit behind a web login that can also
-  ask for a password change. Over CIP the AENTR refuses Connection Manager attribute 9
-  (0x14 Attribute not supported), which is why 0.7.1 took the Conns column out again.
+- **Read Web Pages on a real adapter.** Declined 2026-12-21, asked for again 2026-12-23: a separate
+  button, never part of Refresh. Built and tested against `tools/fake_web.py` only. Needed from a
+  real AENTR: the `snapshots\<date_time>_web` folder (it holds the pages' source), or photos of
+  its files, to confirm the page addresses, labels and kind of login. HTTP Basic and Digest logins
+  work; a login form or https would still have to be built.
 
 ## Ideas offered, not yet asked for
 

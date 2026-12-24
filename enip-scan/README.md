@@ -37,6 +37,21 @@ changes configuration.
 8. The CSV files are in `snapshots\<date_time>\` next to the exe (**Open CSV folder**). Every refresh
    gets its own folder, so you can compare two in Excel.
 
+### Connections in use (Read Web Pages)
+
+1734-AENT and 1734-AENTR adapters don't give their connections in use over EtherNet/IP, only on
+their web pages. **Read Web Pages...** (after a refresh) is a separate step for that; Refresh never
+does it. Tick the adapters, type the login if they need one, **Read Selected**. The Devices table
+then gets an I/O Conns column (open / limit). It keeps the last numbers read until you read again.
+
+- It only opens pages (HTTP GET on port 80), never a configuration page, and submits nothing.
+- The login is tried once per adapter, kept in memory only, and never saved or logged. It may cross
+  the network unencrypted. Try one adapter first: failed logins can lock the web pages for a minute.
+- An adapter that insists on a new password is reported; change it in a browser.
+- The pages read and `web_connections.csv` go to `snapshots\<date_time>_web\`.
+- **Not tried on a real adapter yet.** Logins through a form on the page, and https, aren't
+  supported yet.
+
 `enip-scan.log` next to the exe logs every error. With `trace = yes` in `devices.ini` (the default
 for now), it also logs every request and reply in hex.
 
@@ -85,8 +100,12 @@ slots = 14               ; optional; without it the rack is read until 3 empty s
 enip-scan-tests.exe --read 10.1.1.20 [--slots 14] [--trace]   one device, printed
 enip-scan-tests.exe --find 10.1.1.1-254                        who answers ListIdentity
 enip-scan-tests.exe --live devices.ini C:\out                  a whole refresh, CSV saved
+enip-scan-tests.exe --web 10.1.1.20 C:\out                      an adapter's connections in use, from its web pages
 enip-scan-tests.exe --fuzz 500000 [seed]                       parser fuzzing (stress test)
 ```
+
+`--web` does what **Read Web Pages...** does, for one adapter, and asks for the login if the
+adapter wants one.
 
 ## Build
 

@@ -77,7 +77,7 @@ for /f "usebackq delims=" %%n in ("obj\names.txt") do (
 
 set IMGUI=third-party\imgui\imgui.cpp third-party\imgui\imgui_draw.cpp third-party\imgui\imgui_tables.cpp third-party\imgui\imgui_widgets.cpp third-party\imgui\backends\imgui_impl_win32.cpp third-party\imgui\backends\imgui_impl_dx11.cpp
 set IMGUI_OBJ=obj\imgui.obj obj\imgui_draw.obj obj\imgui_tables.obj obj\imgui_widgets.obj obj\imgui_impl_win32.obj obj\imgui_impl_dx11.obj
-set LIBS=ws2_32.lib user32.lib
+set LIBS=ws2_32.lib user32.lib winhttp.lib
 
 rem Icon, version info and manifest. Paths in the .rc are from this folder.
 rc /nologo /I src /fo obj\app.res src\gui\app.rc

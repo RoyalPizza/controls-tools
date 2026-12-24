@@ -243,7 +243,13 @@ bool probe_can_reset_counters(const Identity& identity)
         }
     }
     // Other series of the adapter report other product codes: their catalog name still says.
-    return identity.vendor == VENDOR_ROCKWELL && identity.product_name.rfind("1734-AENT", 0) == 0;
+    return probe_is_point_adapter(identity);
+}
+
+bool probe_is_point_adapter(const Identity& identity)
+{
+    return identity.valid && identity.vendor == VENDOR_ROCKWELL &&
+           identity.product_name.rfind("1734-AENT", 0) == 0;
 }
 
 const char* probe_interface_counter_name(InterfaceCounter counter)

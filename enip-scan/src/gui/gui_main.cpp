@@ -12,6 +12,9 @@
 //                first results show (repeatable; for checking menus, buttons and tooltips)
 //   --screenshot <out.bmp> [--page devices|ports|modules] [--delay <ms>]
 //                save the window after the delay and quit (for checking the UI)
+//   --test-web <port>
+//                after a refresh, open Read Web Pages with every adapter selected and the fake
+//                login (tools/fake_web.py) filled in, on that port
 //   --test-soak <count> [--snapshots <folder>]
 //                refresh count times back to back, showing a different page and opening
 //                Details each time, and log memory, handles, threads and CPU after each; then
@@ -21,6 +24,7 @@
 #include "gui/details_view.hpp"
 #include "gui/tables.hpp"
 #include "gui/theme.hpp"
+#include "gui/web_view.hpp"
 #include "log.hpp"
 #include "probe.hpp"
 #include "report.hpp"
@@ -59,6 +63,7 @@ constexpr const char* PREVIOUS_LOG_FILE_NAME = "enip-scan.previous.log";
 constexpr const char* SNAPSHOTS_FOLDER_NAME = "snapshots\\";
 constexpr UINT SCAN_PROGRESS_MESSAGE = WM_APP + 1;
 constexpr UINT DETAILS_MESSAGE = WM_APP + 2;
+constexpr UINT WEB_MESSAGE = WM_APP + 3;
 constexpr int IDLE_FRAMES_BEFORE_WAIT = 3;
 // After the last input, frames keep coming this long before the loop sleeps: ImGui's timed
 // effects (the header tooltips' hover delay) count frames, and a sleeping loop draws none, so
@@ -169,6 +174,7 @@ struct Gui
     std::vector<const DeviceReport*> shown; // into results, in device-list order
     bool open_reset_all = false;
     DetailsView details;
+    WebView web;
     std::string saved_folder;
     std::string status;
     bool status_is_error = false;
@@ -184,6 +190,7 @@ struct Gui
     std::string find_status;
 
     bool refresh_at_start = false;
+    int test_web_port = 0; // --test-web
     std::vector<TestClick> test_clicks;
     ULONGLONG results_at = 0; // when the first results showed, for test clicks
     std::string screenshot_path;
@@ -364,6 +371,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
 
     scan_wait(gui.scan);
     details_view_shutdown(gui.details);
+    web_view_shutdown(gui.web);
     ImGui_ImplDX11_Shutdown();
     ImGui_ImplWin32_Shutdown();
     ImGui::DestroyContext();
@@ -490,6 +498,10 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
             details_view_on_message(gui.details);
             return 0;
 
+        case WEB_MESSAGE:
+            web_view_on_message(gui.web, gui.results);
+            return 0;
+
         case WM_TIMER:
             if (wparam >= TEST_TIMER_FIRST)
             {
@@ -562,6 +574,11 @@ static bool read_command_line()
             click.after_ms = (ULONGLONG)atoi(values[3].c_str());
             gui.test_clicks.push_back(click);
             i += 4;
+        }
+        else if (argument == "--test-web" && has_next)
+        {
+            gui.test_web_port = atoi(next.c_str());
+            i++;
         }
         else if (argument == "--test-real-sleep")
         {
@@ -793,8 +810,13 @@ static void on_scan_progress()
     }
     gui.results = std::move(gui.scan.reports);
     gui.scan.reports.clear();
+    web_view_apply(gui.web, gui.results);
     collect_shown();
     gui.have_results = true;
+    if (gui.test_web_port != 0)
+    {
+        web_view_test(gui.web, gui.results, gui.test_web_port);
+    }
     gui.saved_folder.clear();
 
     std::string folder;
@@ -1020,6 +1042,7 @@ static void run_frame()
     draw_about();
     ImGui::End();
     details_view_draw(gui.details, gui.dpi_scale, gui.hwnd, DETAILS_MESSAGE);
+    web_view_draw(gui.web, gui.dpi_scale, gui.snapshots_folder, gui.hwnd, WEB_MESSAGE);
 
     std::string details_ip;
     if (tables_take_details_request(details_ip))
@@ -1412,6 +1435,13 @@ static void draw_toolbar()
     if (ImGui::Button("Reset All Port Counters..."))
     {
         gui.open_reset_all = true;
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!gui.have_results);
+    if (ImGui::Button("Read Web Pages..."))
+    {
+        web_view_open(gui.web, gui.results);
     }
     ImGui::EndDisabled();
 

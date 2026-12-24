@@ -47,11 +47,16 @@ src/            cip (CIP messages), enip (encapsulation, sessions, ListIdentity)
                 device), scan (device list, refresh threads), report (CSV), table_columns
                 (columns, help, troubleshooting, sorting), details (product-specific data for
                 the Details window: POINT Guard point faults), log, file, ini, utf8
+                web_page (HTTP client on WinHTTP, page parsing) and web_scan (Read Web Pages):
+                a workaround kept apart from the EtherNet/IP code. GET only, never part of
+                Refresh, one login try, never save or log the login
 src/gui/        bin\enip-scan.exe: gui_main (window, own title row as in Hanko, menus,
-                toolbar, dialogs), tables, details_view (the Details window), theme
+                toolbar, dialogs), tables, details_view (the Details window), web_view
+                (the Read Web Pages window), theme
                 (Matsuri colours, network grid), app.rc
 src/tests/      bin\enip-scan-tests.exe: byte-level checks; --read, --find, --live
 tools/          fake_aentr.py: fake devices on 127.0.0.2-7 for testing without hardware;
+                fake_web.py: fake adapter web pages (--web, and the app's --test-web 8080);
                 make_icon.py: draws assets/enip-scan.ico (same logo as draw_logo)
 assets/         enip-scan.ico
 ```
